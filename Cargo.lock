@@ -2101,7 +2101,7 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
 name = "lazymidi"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "base64 0.22.1",
  "lazymidi-core",
@@ -2125,7 +2125,7 @@ dependencies = [
 
 [[package]]
 name = "lazymidi-core"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "core-graphics",
  "crossbeam-channel",

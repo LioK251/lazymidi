@@ -205,6 +205,81 @@ mod sdk {
     type Mode = unsafe extern "C" fn(u32) -> i32;
     type Devices = unsafe extern "C" fn(*mut *const DeviceInfo, u32) -> i32;
     type Read = unsafe extern "C" fn(*mut u16, *mut f32, u32, u64) -> i32;
+
+    // The Universal Analog Plugin combines the USB vendor and product IDs into the device ID.
+    const DRUNKDEER_A75: u64 = 0x352d_2383;
+
+    fn decode_depths(
+        codes: &[u16],
+        depths: &[f32],
+        id: u64,
+        a75_high_precision: &mut bool,
+    ) -> Result<[f32; 256]> {
+        let a75 = id == DRUNKDEER_A75;
+        // shortcut: the SDK exposes no firmware version, so detect high precision when a reading exceeds the legacy range.
+        let high_precision = a75
+            && (*a75_high_precision
+                || codes
+                    .iter()
+                    .zip(depths)
+                    .any(|(&code, &depth)| code < 256 && depth > 1.0));
+        // The plugin divides the depth byte by 40. High-precision firmware uses 200 for full travel.
+        let (full_travel, max_depth) = if high_precision {
+            (5.0, 255.0 / 40.0)
+        } else {
+            (1.0, 1.0)
+        };
+        let mut values = [0.0; 256];
+        for (&code, &depth) in codes.iter().zip(depths) {
+            if let Some(value) = values.get_mut(usize::from(code)) {
+                if !(0.0..=max_depth).contains(&depth) {
+                    return Err("SDK returned invalid analog depth.".into());
+                }
+                *value = (depth / full_travel).min(1.0);
+            }
+        }
+        *a75_high_precision |= high_precision;
+        Ok(values)
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn drunkdeer_high_precision_is_detected_and_retained_for_shallow_presses() {
+        let mut detected = false;
+        assert_eq!(
+            decode_depths(&[4], &[0.5], DRUNKDEER_A75, &mut detected).unwrap()[4],
+            0.5
+        );
+        assert!(!detected);
+        for invalid in [f32::NAN, f32::INFINITY, -0.1, 7.0] {
+            assert!(decode_depths(&[4, 5], &[2.5, invalid], DRUNKDEER_A75, &mut detected).is_err());
+            assert!(!detected);
+        }
+        let depths = decode_depths(
+            &[4, 5, 6, 7],
+            &[20.0 / 40.0, 100.0 / 40.0, 200.0 / 40.0, 255.0 / 40.0],
+            DRUNKDEER_A75,
+            &mut detected,
+        )
+        .expect("recognize high-precision samples without a setting");
+        assert_eq!(&depths[4..7], &[0.1, 0.5, 1.0]);
+        assert_eq!(depths[7], 1.0);
+        assert!(detected);
+        assert_eq!(
+            decode_depths(&[4], &[0.5], DRUNKDEER_A75, &mut detected).unwrap()[4],
+            0.1
+        );
+        assert_eq!(
+            decode_depths(&[4], &[0.0], DRUNKDEER_A75, &mut detected).unwrap()[4],
+            0.0
+        );
+        assert_eq!(
+            decode_depths(&[4], &[0.5], 1, &mut detected).unwrap()[4],
+            0.5
+        );
+        assert!(decode_depths(&[4], &[2.5], 1, &mut detected).is_err());
+    }
+
     pub struct Sdk {
         _library: Option<Library>,
         init: Init,
@@ -214,6 +289,7 @@ mod sdk {
         mode: Mode,
         semver: Semver,
         active: bool,
+        a75_high_precision: bool,
         codes: [u16; 256],
         values: [f32; 256],
     }
@@ -271,6 +347,7 @@ mod sdk {
                     mode,
                     semver,
                     active: false,
+                    a75_high_precision: false,
                     codes: [0; 256],
                     values: [0.0; 256],
                 })
@@ -298,11 +375,13 @@ mod sdk {
                 mode,
                 semver: ffi::wooting_analog_version_semver,
                 active: false,
+                a75_high_precision: false,
                 codes: [0; 256],
                 values: [0.0; 256],
             }
         }
         pub fn start(&mut self) -> Result<String> {
+            self.a75_high_precision = false;
             // SAFETY: validated resident C ABI, worker-exclusive SDK state.
             unsafe {
                 let count = (self.init)();
@@ -364,18 +443,13 @@ mod sdk {
             if count > 256 {
                 return Err("SDK returned an invalid sample count.".into());
             }
-            let mut values = [0.0; 256];
-            for i in 0..count as usize {
-                let code = self.codes[i] as usize;
-                if code < 256 {
-                    let v = self.values[i];
-                    if !v.is_finite() || !(0.0..=1.0).contains(&v) {
-                        return Err("SDK returned invalid analog depth.".into());
-                    }
-                    values[code] = v;
-                }
-            }
-            Ok(values)
+            let count = count as usize;
+            decode_depths(
+                &self.codes[..count],
+                &self.values[..count],
+                id,
+                &mut self.a75_high_precision,
+            )
         }
         pub fn stop(&mut self) {
             if self.active {
