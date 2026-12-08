@@ -71,51 +71,98 @@ Global shortcuts use the Windows/macOS/X11 backend; native Wayland is unsupporte
 
 ## Converter
 
-Enable the Converter tab in Settings, then open **Convert → Runtime setup** and
-choose **Install Converter**. The app downloads a private Python and installs
-Transkun's piano model, music21 and the other required packages. FFmpeg is
-included with the app. No terminal, compiler or separate Python setup is needed.
+Enable **Converter tab** in **Settings → Modules** and choose **Apply settings**.
+Your library, MIDI imports, QWERTY sheets, Piano notation and the visualizer
+are available as soon as the tab opens. Previous library files, history,
+settings, SoundFonts and backgrounds use the same storage locations.
 
-CPU is the default on Windows x64, Linux x64 and both Mac architectures.
-Windows and Linux also offer NVIDIA GPU setup. Apple GPU processing is enabled
-only after a successful local model check. Allow 4 GB free disk space for CPU
-or 12 GB for NVIDIA GPU setup. An internet connection is needed during setup;
-conversion and notation then run locally.
+### Upgrading from 0.2.3
 
-Setup shows the current step, download progress, cancellation and retry. It
-checks a short real conversion and Piano support before selecting the new
-runtime. An unsuccessful or cancelled setup keeps the previous runtime, and
-runtime changes are rejected during an active conversion. Download archives
-and temporary build files are removed after setup.
+The update leaves the old Python/PyTorch environment on disk. To transcribe audio
+in 0.2.4, choose **Set up audio conversion** or **Set up media links** once to
+download the new ONNX model and runtime. The library and sheet tools work before setup.
 
-**Check again** rechecks the selected runtime without a folder dialog.
-**Update Converter** installs the current dependencies in a fresh private
-runtime. The app release contains no Python/model packs or numbered downloads.
+If you used **Install Converter** in 0.2.3 and want the disk space back, first
+check a conversion in 0.2.4 and save any custom model weights and configuration
+you placed in the old environment. With 0.2.3 closed, you can remove its packs
+from `converter/runtimes/` in the app’s local data folder. On Windows, paste
+`%LOCALAPPDATA%\app.lazymidi.desktop\converter\runtimes` into File Explorer.
+Keep `converter/data/` for your library and `converter/native/` for 0.2.4.
+If you chose **Use existing converter environment**, that Python installation
+stays in the location you selected and may also serve other applications.
 
-### Reuse an existing converter environment
+### Local audio or video
 
-Under **Advanced setup**, choose **Use existing converter environment** and
-select its folder. Supported layouts include `.venv`, `.cuda-venv`, Windows
-`Scripts/python.exe` and Unix `bin/python` or `bin/python3`. The check requires
-64-bit Python 3.10+, the conversion dependencies, Transkun's model and FFmpeg.
-Piano additionally needs music21; automatic setup installs version 9.7.1.
+Open **Convert → Local file** and choose **Set up audio conversion**. On a
+fresh installation this prepares the recommended CPU device. LazyMIDI downloads
+TuesdayCrowd’s ONNX export of Yujia Yan’s Transkun model from a fixed Hugging Face
+revision. Setup checks the size and SHA-256 of all seven files, including the MIT
+license. It also downloads Microsoft’s ONNX Runtime and runs a short transcription
+on your device. Once setup finishes, choose your audio or video file. Local
+conversion works offline and keeps your recording on your computer. You can
+cancel setup or retry it in Convert. [Exact model revision](https://huggingface.co/TuesdayCrowd/transkun-onnx/blob/b44598166715a50d863973a8ecbbdbbb392f08d6/README.md)
 
-The check does not install or change packages in that environment. Existing
-environments without music21 can still convert audio and make QWERTY sheets.
-Keep the selected environment and FFmpeg in place. Importing an old library is
-a separate action.
+### Media links
+
+Open **Convert → Media link → Set up media links** for YouTube, TikTok or
+Discord attachments. You can run setup before pasting a URL. It reuses
+the transcription model already set up on your CPU or GPU, including a custom
+model, and any yt-dlp downloader already set up in lazymidi. On a fresh
+installation it prepares CPU transcription and installs the stable downloader.
+For sites that need JavaScript, setup uses an available runtime or installs a
+private copy of Deno. Once setup finishes, paste the media link and submit it.
+
+For MuseScore, paste a score link with a downloadable MIDI to import it
+immediately. If the download is available through the browser, use the
+extension’s **Download MIDI to lazymidi** button. You can also download the
+MIDI yourself and choose **Import MIDI**. [Extension setup](../extension/README.md)
+
+If a site changes and downloading fails, choose **Update link tools** on
+the failed job and submit the link again. You can also update from
+**Convert → Media link → Advanced options**. This refreshes the current yt-dlp release channel and
+the JavaScript helper managed by lazymidi. System installations of Deno,
+Node.js, QuickJS or Bun can also supply JavaScript. [yt-dlp](https://github.com/yt-dlp/yt-dlp)
+
+### Advanced options
+
+Expand **Advanced options** in **Convert** to choose a **Preferred device**,
+set up a device or restore its standard model. Under **Media link**, the same
+section lets you switch between stable and nightly downloader releases. The device
+preference saves immediately and applies to local and browser jobs.
+
+| Platform | Supported devices |
+| --- | --- |
+| Windows x64 and Linux x64 | CPU, NVIDIA CUDA |
+| Apple Silicon | CPU, Apple Core ML |
+| Intel Mac | CPU |
+
+CUDA needs a compatible NVIDIA GPU and driver. If the first GPU check fails,
+setup can download the matching CUDA and cuDNN libraries into the app’s
+component directory. The Linux AppImage uses system `xz` for NVIDIA setup and
+`unzip` for the managed JavaScript helper. The Debian package declares both
+dependencies. [ONNX Runtime execution providers](https://onnxruntime.ai/docs/execution-providers/)
+
+#### Use a custom ONNX model
+
+In **Advanced options**, select the device you want to configure and choose
+**Use custom model folder…**. Select a compatible export containing
+`transkun.onnx`, `transkun-heads.onnx`, `params.json`, `symbols.i32`,
+`freq2mels.f32` and `windows.f32`. You can use this folder on the first setup.
+The app installs the device runtime if needed, copies the assets and selects
+the custom model for that device after a successful check. To switch back,
+restore the standard model for that device in **Advanced options**.
 
 ### Conversion and library
 
 Use **Local file** for audio/video or **Media link** for supported YouTube,
-TikTok and Discord links. The browser extension can queue several conversions
-and show each job in its popup. One job runs at a time, using two threads on
-CPU. Cancel removes a queued job or stops a running job. Completed files
-remain in the library.
+TikTok, Discord attachment and MuseScore score links. The browser extension can
+queue up to eight outstanding jobs and show each job in its popup. One job
+runs at a time. Cancel removes a waiting job immediately or stops the active
+job. Completed files remain in the library.
 
-The compute preference saves immediately and also applies to browser jobs.
-A GPU that is unavailable falls back to CPU without erasing that preference.
-A conversion error offers a CPU retry; it does not silently rerun the job.
+When the saved device is unavailable, the app prefers an installed CPU model,
+then another available device. If a GPU job fails, **Use CPU for retry** selects
+an installed CPU model. Submit the file or link again to retry.
 
 **Import MIDI** opens an existing MIDI file. **Import MIDI folder**
 copies an old converter library or a folder of MIDI files. Originals remain
@@ -192,48 +239,49 @@ ready and return after reconnection. Reload the extension and refresh supported
 pages after an update. See [extension setup](../extension/README.md).
 Media-site changes or verification requirements can prevent downloads.
 
-Data is stored in the platform's application data directory, separately from
-the selected Python environment. The local service exposes approved operations
-and scoped media paths. The browser extension has its own limited token and
-cannot read library settings or history.
+Data lives under `converter/data` in the platform’s application data directory.
+Optional models and tools live under `converter/native`. Desktop commands
+access the library through Tauri. The browser extension pairs with a loopback
+listener and receives a token scoped to submissions, MIDI imports and the
+status of its own jobs.
 
 ## Build and qualification
 
-Run the **Runtime tools** workflow to prepare FFmpeg and the small ncls wheel
+Run the **Runtime tools** workflow to prepare FFmpeg and ffprobe
 for each platform. It builds FFmpeg 8.1.3, OpenSSL 3.5.9 and LAME 3.100 from
 pinned source archives with GPL and nonfree components disabled. The tools and
 licenses go in `converter/runtime-tools/`; generated binaries stay out of Git.
 The [matching source archives](https://lazymidi.vercel.app/third-party/) and
 bundled build recipe allow rebuilding the tools.
 
-`converter/runtime-setup.json` pins each upstream Python archive's URL, size
-and SHA-256. Only a verified archive is extracted. `converter/install_runtime.py`
-installs packages directly from PyPI and PyTorch into that private interpreter,
-with package caching disabled and temporary files scoped to the installation.
-It uses Python 3.11.18, music21 9.7.1, Transkun 2.0.1 and PyTorch 2.9.1. Intel Mac
-uses PyTorch 2.2.2, the last supported Intel Mac wheel. CUDA uses the cu128 build.
-Windows and Intel Mac need a compiled ncls wheel, which the tools workflow builds
-so users do not need a compiler.
+The desktop application uses Rust for MIDI processing, notation, feature
+extraction and note decoding. It loads the two Transkun ONNX graphs in a
+separate native worker process. The standard model revision and runtime
+archives are pinned by SHA-256 in `src-tauri/src/converter/assets.rs`.
+Intel Mac uses ONNX Runtime 1.23.2. The other supported platforms use 1.27.0.
+Optional media downloads use official standalone yt-dlp executables. Users can
+run the desktop converter without installing Python, .NET or a compiler.
 
-Linux and macOS packaging workflows take the **Runtime tools** run ID, install
-through the actual in-app setup code, and check real conversion and Piano before
-verifying the packaged application. To qualify the native installer locally:
-
-```sh
-cargo test -p lazymidi direct_runtime_installs_and_runs -- --ignored --nocapture
-```
-
-Set `LAZYMIDI_TEST_ENVIRONMENT_OUTPUT=target/native-runtime.json` to retain the
-isolated environment for a packaged check. Set `LAZYMIDI_TEST_RUNTIME_VARIANT=cuda`
-to qualify NVIDIA setup. The tests also cover checksum rejection, cancellation,
-cleanup and preservation of the selected environment.
-
-For a local packaged check with a validated environment:
+To qualify a package locally, pass its executable to the verification script.
+The default check opens the production frontend and floating windows against an
+isolated MIDI library. Add a device to install it and transcribe audio with the
+packaged app. Supply `--engine` again to check another device. On Apple
+Silicon, the command-line value for Core ML is `mps`.
 
 ```sh
-python scripts/verify-native-modules.py path/to/lazymidi --environment target/native-runtime.json
+python scripts/verify-native-modules.py path/to/lazymidi --midi path/to/song.mid --engine cpu
 ```
 
-The check uses isolated storage and keeps the SDK and generated musical output
-off. `--midi path/to/song.mid` additionally tests a specific song without changing
-its source. Further measurements and hardware limits are in [testing](testing.md).
+The check verifies the source MIDI hash and leaves generated musical output
+disabled. [Testing and hardware qualification](testing.md)
+
+To export custom weights, use a Transkun 2.0.1 development environment with
+CPU PyTorch 2.9.1. Install the developer-only ONNX packages and choose an
+output directory that does not exist yet. The exporter checks the 2.0.1
+Transformer architecture and weight shapes and compares both exported graphs
+against PyTorch before writing the six model assets.
+
+```sh
+python -m pip install onnx==1.19.1 onnxruntime==1.23.2
+python crates/lazymidi-transkun/tools/export_model.py --checkpoint model.pt --config model.conf --output exported-model
+```

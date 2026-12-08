@@ -3,7 +3,6 @@ import argparse
 import hashlib
 import pathlib
 import shutil
-import subprocess
 import sys
 import tarfile
 
@@ -35,18 +34,10 @@ def main():
         "GPL and nonfree components disabled; FFmpeg uses LGPL version 3.\n"
         "Matching source archives: https://lazymidi.vercel.app/third-party/\n"
         "The complete build recipe is included as build-runtime-ffmpeg.sh.\n"
-        "You may replace the ffmpeg/ffprobe executables in an installed Converter runtime.\n",
+        "The desktop app uses the bundled ffmpeg/ffprobe executables.\n",
         encoding="utf-8")
-    if sys.version_info[:2] != (3, 11):
-        raise ValueError("Build setup wheels with Python 3.11.")
-    subprocess.run([sys.executable, "-m", "pip", "--isolated", "--no-cache-dir", "install",
-                    "--index-url", "https://pypi.org/simple", "numpy==1.26.4", "setuptools==80.9.0",
-                    "wheel==0.45.1", "Cython==3.1.4"], check=True)
-    subprocess.run([sys.executable, "-m", "pip", "--isolated", "--no-cache-dir", "wheel",
-                    "--index-url", "https://pypi.org/simple", "--no-deps", "--no-build-isolation",
-                    "--wheel-dir", str(output), "ncls==0.0.71"], check=True)
-    assert len(list(output.glob("ncls-0.0.71-*.whl"))) == 1
-    assert sum(p.stat().st_size for p in output.rglob("*") if p.is_file()) < 90 * 1024**2
+    bundled = [*output.glob("ff*"), *(output / "licenses").rglob("*")]
+    assert sum(p.stat().st_size for p in bundled if p.is_file()) < 90 * 1024**2
 
 
 if __name__ == "__main__":

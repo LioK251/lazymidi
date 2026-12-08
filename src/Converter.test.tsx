@@ -10,12 +10,15 @@ vi.mock("./backend",async()=>({...await vi.importActual<typeof import("./backend
 vi.mock("@tauri-apps/api/event",()=>({listen:vi.fn(async()=>()=>{})}));
 vi.mock("@tauri-apps/api/webviewWindow",()=>({WebviewWindow:{getByLabel:vi.fn()}}));
 const file={filename:"test.mid",video_title:"Test piano",time_str:"Today",file_size:100,source_type:"midi"};
-const environment={python:"C:/runtime/python.exe",python_version:"3.11.18",torch_version:"2.9.1",devices:["cpu"],piano_notation:true};
+const nativeStatus=(devices:string[]=["cpu"],status:Record<string,unknown>={},downloader:{version:string;channel:string}|null={version:"2026.10.01",channel:"stable"})=>({
+  status:{running:true,installing:false,phase:null,received:0,total:0,error:null,...status},
+  components:{devices,downloader,javascript:null},variants:["cpu","cuda"],version:"2.0",platform:"windows-x86_64"
+});
 beforeEach(()=>{
   vi.mocked(WebviewWindow.getByLabel).mockResolvedValue(null);
   let revision=0;
   vi.mocked(invoke).mockImplementation(async(command,args)=>{
-    if(command==="converter_status")return {status:{installed:"cpu",running:true,installing:false,environment,received:0,total:0,error:null},variants:[],version:"3"} as never;
+    if(command==="converter_status")return nativeStatus() as never;
     if(command==="generate_sheet"){const a=args as {midiFilename:string;settings:Record<string,unknown>};return {text:"[etu]",sheets_filename:"test_sheets.txt",revision:++revision,source:{midi_filename:a.midiFilename,settings:a.settings,line_chord_map:[0]}};}
     const path=(args as {path?:string})?.path;
     if(path==="/api/midi-files")return {midi_files:[file]} as never;
@@ -27,6 +30,12 @@ beforeEach(()=>{
 });
 afterEach(()=>{cleanup();vi.clearAllMocks();});
 const waitForConverter=()=>waitFor(()=>expect((screen.getByRole("button",{name:"Choose audio or video"}) as HTMLButtonElement).disabled).toBe(false));
+function advancedOptions(){
+  const summary=screen.getByText("Advanced options");
+  const details=summary.closest("details")!;
+  if(!details.open)fireEvent.click(summary);
+  return within(details);
+}
 it("keeps library actions as Sheet, Export and Delete regardless of the Piano setting",async()=>{
   const original=vi.mocked(invoke).getMockImplementation()!;
   vi.mocked(invoke).mockImplementation(async(command,args)=>{
@@ -80,7 +89,7 @@ it("saves the compute preference immediately, restores it, and keeps draft forma
   const original=vi.mocked(invoke).getMockImplementation()!;
   let saved:Record<string,unknown>={quantize:35};
   vi.mocked(invoke).mockImplementation(async(command,args)=>{
-    if(command==="converter_status")return {status:{installed:"cuda",running:true,environment:{...environment,devices:["cpu","cuda"]}},variants:[],version:"3"};
+    if(command==="converter_status")return nativeStatus(["cpu","cuda"]);
     const a=args as {path?:string;body?:Record<string,unknown>};
     if(a?.path==="/api/settings"){if(a.body)saved=a.body;return saved;}
     return original(command,args);
@@ -89,93 +98,128 @@ it("saves the compute preference immediately, restores it, and keeps draft forma
   fireEvent.click(screen.getByRole("button",{name:"Sheets"}));
   fireEvent.change(screen.getByLabelText("Chord grouping (ms)"),{target:{value:"80"}});
   fireEvent.click(screen.getByRole("button",{name:"Convert"}));
-  await act(async()=>{fireEvent.change(screen.getByLabelText("Compute device"),{target:{value:"cuda"}});});
+  await act(async()=>{fireEvent.change(advancedOptions().getByLabelText("Preferred device"),{target:{value:"cuda"}});});
   expect(saved).toEqual({quantize:35,compute_device:"cuda"});
   await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Choose audio or video"}));});
   expect(invoke).toHaveBeenCalledWith("converter_pick",{kind:"media",device:"cuda"});
   first.unmount();await act(async()=>{render(<Converter active onError={vi.fn()}/>);});
-  expect((screen.getByLabelText("Compute device") as HTMLSelectElement).value).toBe("cuda");
-  await act(async()=>{fireEvent.change(screen.getByLabelText("Compute device"),{target:{value:"cpu"}});});
+  expect((advancedOptions().getByLabelText("Preferred device") as HTMLSelectElement).value).toBe("cuda");
+  await act(async()=>{fireEvent.change(advancedOptions().getByLabelText("Preferred device"),{target:{value:"cpu"}});});
   expect(saved.compute_device).toBe("cpu");
 });
 it("uses CPU when a saved CUDA preference is unavailable without overwriting it",async()=>{
   const original=vi.mocked(invoke).getMockImplementation()!;
   vi.mocked(invoke).mockImplementation(async(command,args)=>(args as {path?:string})?.path==="/api/settings"?{compute_device:"cuda"}:original(command,args));
   await act(async()=>{render(<Converter active onError={vi.fn()}/>);});
-  expect((screen.getByLabelText("Compute device") as HTMLSelectElement).value).toBe("cpu");
+  expect((advancedOptions().getByLabelText("Preferred device") as HTMLSelectElement).value).toBe("cuda");
+  expect(screen.getByText(/Currently using CPU/)).toBeTruthy();
+  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Choose audio or video"}));});
+  expect(invoke).toHaveBeenCalledWith("converter_pick",{kind:"media",device:"cpu"});
   expect(vi.mocked(invoke).mock.calls.some(([,a])=>(a as {path?:string;body?:unknown})?.path==="/api/settings"&&(a as {body?:unknown}).body)).toBe(false);
 });
 it("keeps the previous compute device when saving fails",async()=>{
   const original=vi.mocked(invoke).getMockImplementation()!;
   vi.mocked(invoke).mockImplementation(async(command,args)=>{
-    if(command==="converter_status")return {status:{installed:"cuda",running:true,environment:{...environment,devices:["cpu","cuda"]}},variants:[],version:"3"};
+    if(command==="converter_status")return nativeStatus(["cpu","cuda"]);
     const a=args as {path?:string;body?:unknown};if(a?.path==="/api/settings"&&a.body)throw new Error("Save failed");
     return original(command,args);
   });
   const error=vi.fn();await act(async()=>{render(<Converter active onError={error}/>);});
-  await act(async()=>{fireEvent.change(screen.getByLabelText("Compute device"),{target:{value:"cuda"}});});
+  await act(async()=>{fireEvent.change(advancedOptions().getByLabelText("Preferred device"),{target:{value:"cuda"}});});
   expect(error).toHaveBeenCalledWith("Save failed");
-  expect((screen.getByLabelText("Compute device") as HTMLSelectElement).value).toBe("cpu");
+  expect((advancedOptions().getByLabelText("Preferred device") as HTMLSelectElement).value).toBe("cpu");
 });
 it.each(["cuda","mps"])("uses the checked %s capability and keeps an unavailable preference saved",async(gpu)=>{
   const original=vi.mocked(invoke).getMockImplementation()!;
   let supported=true;
   vi.mocked(invoke).mockImplementation(async(command,args)=>{
-    if(command==="converter_status")return {status:{installed:gpu==="cuda"?"cuda":"cpu",running:true,environment:{...environment,devices:supported?["cpu",gpu]:["cpu"]}},variants:[],version:"3",platform:gpu==="mps"?"macos-aarch64":"windows-x86_64"};
+    if(command==="converter_status")return {...nativeStatus(supported?["cpu",gpu]:["cpu"]),variants:["cpu",gpu],platform:gpu==="mps"?"macos-aarch64":"windows-x86_64"};
     if((args as {path?:string})?.path==="/api/settings")return {compute_device:gpu};
     return original(command,args);
   });
   const first=render(<Converter active onError={vi.fn()}/>);await waitForConverter();
-  expect((screen.getByLabelText("Compute device") as HTMLSelectElement).value).toBe(gpu);
+  expect((advancedOptions().getByLabelText("Preferred device") as HTMLSelectElement).value).toBe(gpu);
   await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Choose audio or video"}));});
   expect(invoke).toHaveBeenCalledWith("converter_pick",{kind:"media",device:gpu});
   first.unmount();supported=false;
   await act(async()=>{render(<Converter active onError={vi.fn()}/>);});
-  expect((screen.getByLabelText("Compute device") as HTMLSelectElement).value).toBe("cpu");
+  expect((advancedOptions().getByLabelText("Preferred device") as HTMLSelectElement).value).toBe(gpu);
+  expect(screen.getByText(/Currently using CPU/)).toBeTruthy();
   expect(vi.mocked(invoke).mock.calls.some(([,a])=>(a as {path?:string;body?:unknown})?.path==="/api/settings"&&(a as {body?:unknown}).body)).toBe(false);
 });
-it("installs CPU by default, shows progress, and offers retry after cancellation",async()=>{
+it("installs CPU on demand, reports progress and permits retry after cancellation",async()=>{
   const original=vi.mocked(invoke).getMockImplementation()!;
   let installing=false,error:string|null=null;
   vi.mocked(invoke).mockImplementation(async(command,args)=>{
     if(command==="converter_install"){installing=true;error=null;return;}
     if(command==="converter_stop"){installing=false;error="Installation cancelled.";return;}
-    if(command==="converter_status")return {status:{installed:null,installing,phase:installing?"downloading":null,received:12*1024**2,total:24*1024**2,error},variants:["cpu","cuda"],version:"3"};
+    if(command==="converter_status")return nativeStatus([], {installing,phase:installing?"downloading":null,component:"model",received:12*1024**2,total:24*1024**2,error});
     return original(command,args);
   });
   await act(async()=>{render(<Converter active onError={vi.fn()}/>);});
-  const install=screen.getByRole("button",{name:"Install Converter"});
-  expect(install.closest("details")?.querySelector("summary")?.textContent).toBe("Runtime setup");
-  expect(screen.queryByRole("button",{name:"Install local pack"})).toBeNull();
-  expect(screen.getByText(/Allow 4 GB free disk space/)).toBeTruthy();
-  await act(async()=>{fireEvent.click(install);});
+  expect(screen.getByText("Advanced options").closest("details")!.open).toBe(false);
+  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Set up audio conversion"}));});
   expect(invoke).toHaveBeenCalledWith("converter_install",{variant:"cpu"});
-  expect(screen.getByText("Downloading Python…")).toBeTruthy();
   expect((screen.getByRole("progressbar") as HTMLProgressElement).value).toBe(12*1024**2);
+  expect((screen.getByRole("button",{name:"Import MIDI"}) as HTMLButtonElement).disabled).toBe(false);
+  expect((screen.getByRole("button",{name:"Import MIDI folder"}) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button",{name:"Media link"}));
+  fireEvent.change(screen.getByLabelText("Media link"),{target:{value:"s.musescore.com/scores/123"}});
+  expect((screen.getByRole("button",{name:"Convert link"}) as HTMLButtonElement).disabled).toBe(true);
   await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Cancel setup"}));});
-  await screen.findByRole("button",{name:"Retry setup"},{timeout:3000});
-  expect(screen.getByText("Setup cancelled.")).toBeTruthy();
-  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Retry setup"}));});
-  expect(screen.getByText("Downloading Python…")).toBeTruthy();
+  await screen.findByText("Installation cancelled.",{},{timeout:3000});
+  fireEvent.click(screen.getByRole("button",{name:"Local file"}));
+  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Set up audio conversion"}));});
+  expect(screen.getByText("Downloading the piano model…")).toBeTruthy();
 });
-it("checks the selected runtime again without opening a folder dialog",async()=>{
-  await act(async()=>{render(<Converter active onError={vi.fn()}/>);});
-  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Check again"}));});
-  expect(invoke).toHaveBeenCalledWith("converter_use_environment",{recheck:true});
-});
-it("rechecks legacy runtime metadata once and restores its saved GPU preference",async()=>{
+it("sets up a fresh device from a custom exported model without downloading default weights",async()=>{
   const original=vi.mocked(invoke).getMockImplementation()!;
-  let checked=false;
+  vi.mocked(invoke).mockImplementation(async(command,args)=>command==="converter_status"?nativeStatus([],{},null):original(command,args));
+  await act(async()=>{render(<Converter active onError={vi.fn()}/>);});
+  const options=advancedOptions();
+  await act(async()=>{fireEvent.change(options.getByLabelText("Preferred device"),{target:{value:"cuda"}});});
+  await act(async()=>{fireEvent.click(options.getByRole("button",{name:"Use custom model folder…"}));});
+  expect(invoke).toHaveBeenCalledWith("converter_use_environment",{device:"cuda"});
+  expect(invoke).not.toHaveBeenCalledWith("converter_install",expect.anything());
+});
+it("uses the library and can import a MuseScore MIDI without model or download tools",async()=>{
+  const original=vi.mocked(invoke).getMockImplementation()!;
   vi.mocked(invoke).mockImplementation(async(command,args)=>{
-    if(command==="converter_use_environment"){checked=true;return;}
-    if(command==="converter_status")return {status:{installed:"cuda",environment:{...environment,devices:checked?["cpu","cuda"]:undefined,piano_notation:checked?true:null}},variants:[],version:"3"};
-    if((args as {path?:string})?.path==="/api/settings")return {compute_device:"cuda"};
+    if(command==="converter_status")return nativeStatus([],{},null);
+    if((args as {path?:string})?.path==="/api/convert")return {task_id:"score-1"};
     return original(command,args);
   });
-  await act(async()=>{render(<Converter active={false} onError={vi.fn()}/>);});
-  await waitForConverter();
-  expect(vi.mocked(invoke).mock.calls.filter(([command])=>command==="converter_use_environment")).toEqual([["converter_use_environment",{recheck:true}]]);
-  expect((screen.getByLabelText("Compute device") as HTMLSelectElement).value).toBe("cuda");
+  await act(async()=>{render(<Converter active onError={vi.fn()}/>);});
+  expect((screen.getByRole("button",{name:"Import MIDI"}) as HTMLButtonElement).disabled).toBe(false);
+  expect(screen.getByRole("button",{name:"Set up audio conversion"})).toBeTruthy();
+  fireEvent.click(screen.getByRole("button",{name:"Media link"}));
+  fireEvent.change(screen.getByLabelText("Media link"),{target:{value:"https://www.youtube.com/watch?v=test"}});
+  expect(screen.getByRole("button",{name:"Set up media links"})).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Media link"),{target:{value:"s.musescore.com/user/10/scores/42"}});
+  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Convert link"}));});
+  expect(invoke).toHaveBeenCalledWith("converter_request",expect.objectContaining({path:"/api/convert",body:expect.objectContaining({media_url:"s.musescore.com/user/10/scores/42"})}));
+  expect(invoke).not.toHaveBeenCalledWith("converter_install",expect.anything());
+});
+it.each(["","cdn.discordapp.com/attachments/1/2/piano.mp3"])("sets up link tools in one action and keeps the entered URL (%s)",async(url)=>{
+  const original=vi.mocked(invoke).getMockImplementation()!;
+  let installed=false;
+  vi.mocked(invoke).mockImplementation(async(command,args)=>{
+    if(command==="converter_install"){installed=true;return;}
+    if(command==="converter_status"){
+      const status=installed?nativeStatus():nativeStatus([],{},null);
+      return {...status,components:{...status.components,javascript:"node"}};
+    }
+    return original(command,args);
+  });
+  await act(async()=>{render(<Converter active onError={vi.fn()}/>);});
+  fireEvent.click(screen.getByRole("button",{name:"Media link"}));
+  fireEvent.change(screen.getByLabelText("Media link"),{target:{value:url}});
+  expect(screen.getByText("Advanced options").closest("details")!.open).toBe(false);
+  expect(screen.queryByRole("button",{name:/Deno|stable downloader/i})).toBeNull();
+  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Set up media links"}));});
+  expect(vi.mocked(invoke).mock.calls.filter(([c])=>c==="converter_install")).toEqual([["converter_install",{variant:"media-links",device:"cpu"}]]);
+  expect((screen.getByLabelText("Media link") as HTMLInputElement).value).toBe(url);
+  expect((screen.getByRole("button",{name:"Convert link"}) as HTMLButtonElement).disabled).toBe(!url);
 });
 it("places Cancel beside Convert link and keeps file cancellation available",async()=>{
   const original=vi.mocked(invoke).getMockImplementation()!;
@@ -200,32 +244,28 @@ it("refreshes browser conversions when returning to the app without changing sel
   expect(screen.getByRole("article",{name:"Browser song"})).toBeTruthy();
   expect(screen.getByRole("button",{name:"Library"}).getAttribute("aria-pressed")).toBe("true");
 });
-it("reuses an existing environment with validation progress and CUDA capability",async()=>{
+it("offers one update after a link fails and keeps the nightly release in Advanced options",async()=>{
   const original=vi.mocked(invoke).getMockImplementation()!;
-  let phase="empty";
   vi.mocked(invoke).mockImplementation(async(command,args)=>{
-    if(command==="converter_use_environment"){phase="checking";return;}
-    if(command==="converter_status")return {status:{installed:phase==="ready"?"cuda":null,validating:phase==="checking",installing:false,environment:phase==="ready"?{...environment,devices:["cpu","cuda"]}:null},variants:[],version:"3"};
+    if((args as {path?:string})?.path==="/api/convert")throw new Error("Extractor failed");
     return original(command,args);
   });
   await act(async()=>{render(<Converter active onError={vi.fn()}/>);});
-  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Use existing converter environment"}));});
-  await waitFor(()=>expect(screen.getByText("Checking conversion and Piano…")).toBeTruthy(),{timeout:3000});
-  expect((screen.getByRole("button",{name:"Use existing converter environment"}) as HTMLButtonElement).disabled).toBe(true);
-  expect((screen.getByRole("button",{name:"Choose audio or video"}) as HTMLButtonElement).disabled).toBe(true);
-  phase="ready";
-  await waitFor(()=>expect(screen.getByText("Piano ready · CPU, NVIDIA CUDA")).toBeTruthy(),{timeout:3000});
-  await waitFor(()=>expect((screen.getByRole("button",{name:"Choose audio or video"}) as HTMLButtonElement).disabled).toBe(false));
-  fireEvent.click(screen.getByText("Processing options"));
-  expect((screen.getByRole("option",{name:"NVIDIA CUDA"}) as HTMLOptionElement).disabled).toBe(false);
-  expect(invoke).not.toHaveBeenCalledWith("converter_install",expect.anything());
-  expect(invoke).not.toHaveBeenCalledWith("app_command",expect.anything());
+  fireEvent.click(screen.getByRole("button",{name:"Media link"}));
+  fireEvent.change(screen.getByLabelText("Media link"),{target:{value:"https://youtube.com/watch?v=test"}});
+  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Convert link"}));});
+  const failed=screen.getByText("Extractor failed").parentElement!;
+  expect(within(failed).getAllByRole("button")).toHaveLength(1);
+  await act(async()=>{fireEvent.click(within(failed).getByRole("button",{name:"Update link tools"}));});
+  expect(invoke).toHaveBeenCalledWith("converter_install",{variant:"update-link-tools"});
+  await act(async()=>{fireEvent.click(advancedOptions().getByRole("button",{name:"Use nightly downloader"}));});
+  expect(invoke).toHaveBeenCalledWith("converter_install",{variant:"downloader-nightly"});
 });
-it("shows failed environment validation while retaining the existing runtime",async()=>{
+it("reports a failed component setup while retaining a working transcription device",async()=>{
   const original=vi.mocked(invoke).getMockImplementation()!;
-  vi.mocked(invoke).mockImplementation(async(command,args)=>command==="converter_status"?{status:{installed:"cpu",installing:false,validating:false,error:"Cannot load transkun: missing dependency"},variants:[],version:"3"}:original(command,args));
+  vi.mocked(invoke).mockImplementation(async(command,args)=>command==="converter_status"?nativeStatus(["cpu"],{error:"Model validation failed"}):original(command,args));
   await act(async()=>{render(<Converter active onError={vi.fn()}/>);});
-  expect(await screen.findByText("Cannot load transkun: missing dependency")).toBeTruthy();
+  expect(await screen.findByText("Model validation failed")).toBeTruthy();
   expect((screen.getByRole("button",{name:"Choose audio or video"}) as HTMLButtonElement).disabled).toBe(false);
 });
 it("opens the reusable visualizer from the preview without a duplicate Visualizer button",async()=>{
@@ -450,10 +490,10 @@ it("never exports a stale sheet after switching MIDI while generation is pending
  });
 it("does not offer a Visualizer tab before setup",async()=>{
   const original=vi.mocked(invoke).getMockImplementation()!;
-  vi.mocked(invoke).mockImplementation(async(command,args)=>command==="converter_status"?{status:{installed:null,installing:false},variants:[],version:"3"}:original(command,args));
+  vi.mocked(invoke).mockImplementation(async(command,args)=>command==="converter_status"?nativeStatus([],{},null):original(command,args));
   await act(async()=>{render(<Converter active onError={vi.fn()}/>);});
-  expect(screen.getByRole("heading",{name:"Install Converter"})).toBeTruthy();
-  expect((screen.getByRole("button",{name:"Choose audio or video"}) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByRole("button",{name:"Set up audio conversion"})).toBeTruthy();
+  expect(screen.queryByRole("button",{name:"Choose audio or video"})).toBeNull();
   expect(screen.queryByRole("button",{name:"Visualizer"})).toBeNull();
 });
 it("allows only scoped artwork and trusted video thumbnails",()=>{

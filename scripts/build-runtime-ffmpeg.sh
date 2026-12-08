@@ -5,18 +5,19 @@ work="$root/target/runtime-ffmpeg"
 prefix="$work/dependencies"
 output="$work/install"
 mkdir -p "$work/sources" "$prefix" "$output/licenses"
-jobs="$(python -c 'import os; print(min(os.cpu_count() or 2, 4))')"
+jobs="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
+if [ "$jobs" -gt 4 ]; then jobs=4; fi
 
 fetch() {
   local url="$1" name="$2" checksum="$3"
   if [ ! -f "$work/sources/$name" ]; then
     curl --fail --location --retry 3 "$url" --output "$work/sources/$name"
   fi
-  python - "$work/sources/$name" "$checksum" <<'PY'
-import hashlib, pathlib, sys
-path = pathlib.Path(sys.argv[1])
-assert hashlib.sha256(path.read_bytes()).hexdigest() == sys.argv[2], path
-PY
+  if command -v sha256sum >/dev/null; then
+    printf '%s  %s\n' "$checksum" "$work/sources/$name" | sha256sum -c -
+  else
+    printf '%s  %s\n' "$checksum" "$work/sources/$name" | shasum -a 256 -c -
+  fi
   tar -xf "$work/sources/$name" -C "$work"
 }
 fetch https://ffmpeg.org/releases/ffmpeg-8.1.3.tar.xz ffmpeg-8.1.3.tar.xz 7138d28c96d9d3e3af4ee3d8cad72741f8ffb40da90c1112235dea3ecd3178a3
@@ -61,7 +62,7 @@ cp "$work/sources/"* "$output/licenses/"
 printf '%s\n' 'FFmpeg 8.1.3, OpenSSL 3.5.9 and LAME 3.100.' \
   'Built with GPL and nonfree components disabled; OpenSSL requires LGPL version 3.' \
   'Matching source archives and the complete build script are included here.' \
-  'Build tools: a C compiler, make, Perl, NASM, pkg-config, curl, tar and Python 3.' \
+  'Build tools: a C compiler, make, Perl, NASM, pkg-config, curl, tar and sha256sum or shasum.' \
   'Windows: run from MSYS2 UCRT64 with its compiler toolchain and pkg-config.' \
   'The compiler runtime uses its standard system-library/runtime-exception terms.' \
   > "$output/licenses/README.txt"

@@ -362,9 +362,9 @@ fn qwerty_image_name(sheet: &serde_json::Value, revision: u64) -> Result<String,
     if sheet["revision"].as_u64() != Some(revision)
         || sheet["mode"] == "piano"
         || !sheet["image"].is_null()
-        || !sheet["text"]
+        || sheet["text"]
             .as_str()
-            .is_some_and(|text| !text.trim().is_empty())
+            .is_none_or(|text| text.trim().is_empty())
     {
         return Err("Sheet changed. Export the current QWERTY sheet.".into());
     }

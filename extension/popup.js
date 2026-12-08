@@ -66,7 +66,7 @@ async function progress() {
   try {
     const connection = await chrome.runtime.sendMessage({action:'ping'});
     const connected = !!connection?.alive;
-    connectionStatus.textContent = connected ? 'Connected to lazymidi.' : 'Open lazymidi with Converter enabled and a compatible Python environment selected.';
+    connectionStatus.textContent = connected ? 'Connected to lazymidi.' : 'Open lazymidi and enable Converter in Settings.';
     const stored = await chrome.storage.session.get(['conversionJobs', 'lastJobId', 'jobError']);
     const jobs = stored.conversionJobs ?? (stored.lastJobId ? [{id:stored.lastJobId, title:'Conversion'}] : []);
     jobError.textContent = stored.jobError || '';

@@ -8,8 +8,20 @@ import {SheetText,SheetTools} from "./SheetText";
 import {listen} from "@tauri-apps/api/event";
 import {converterRequest,defaults,transposeModes,gamePoints,visualizerSetting,displayName} from "./converter-api";
 import type {Values,SheetContent} from "./converter-api";
-type ExistingEnvironment={python:string;python_version:string;torch_version:string;cuda_error:string|null;mps_error?:string|null;devices:string[];piano_notation:boolean|null};
-type RuntimeStatus={status:{installed:string|null;running:boolean;installing:boolean;validating?:boolean;environment?:ExistingEnvironment|null;runtime_version?:string|null;phase?:string|null;received:number;total:number;error:string|null};variants:string[];version:string;platform?:string};
+type RuntimeStatus={status:{running:boolean;installing:boolean;phase?:string|null;component?:string|null;received:number;total:number;error:string|null};components:{devices:string[];downloader:{version:string;channel:string}|null;javascript:string|null};variants:string[];version:string;platform?:string};
+const deviceNames:Record<string,string>={cpu:"CPU",cuda:"NVIDIA CUDA",mps:"Apple Core ML"};
+const setupItems:Record<string,string>={model:"the piano model",downloader:"the link downloader",deno:"YouTube support"};
+function linkType(url:string){
+  try{
+    const raw=url.trim();
+    const host=new URL(/^[a-z][a-z\d+.-]*:/i.test(raw)?raw:`https://${raw}`).hostname;
+    if(["musescore.com","www.musescore.com","s.musescore.com"].includes(host))return "midi";
+    if(["youtube.com","www.youtube.com","m.youtube.com","music.youtube.com","youtu.be","www.youtube-nocookie.com",
+      "tiktok.com","www.tiktok.com","m.tiktok.com","vt.tiktok.com","vm.tiktok.com",
+      "cdn.discordapp.com","media.discordapp.com","cdn.discordapp.net","media.discordapp.net"].includes(host))return "download";
+  }catch{/* The converter validates the full URL when submitted. */}
+  return "media";
+}
 type MidiFile={filename:string;video_title:string;time_str:string;file_size:number;source_type:string;thumbnail_url?:string};
 type History={midi_name:string;video_title:string;timestamp:number;type:string};
 type Job={status:string;progress?:string;error?:string;midi_name?:string};
@@ -26,10 +38,11 @@ export default function Converter({active,showPiano=true,onError}:{active:boolea
   const [url,setUrl]=useState("");
   const [jobId,setJobId]=useState<string|null>(null);const [job,setJob]=useState<Job|null>(null);
   const [settings,setSettings]=useState<Values>(defaults);
-  const devices=runtime?.status.environment?.devices??["cpu"];
-  const device=devices.includes(String(settings.compute_device))?String(settings.compute_device):"cpu";
-  const [installVariant,setInstallVariant]=useState("cpu");
-  const checkedRuntimes=useRef(new Set<string>());
+  const devices=runtime?.components.devices??[];
+  const preferredDevice=settings.compute_device==="gpu"?"cuda":String(settings.compute_device);
+  const device=devices.includes(preferredDevice)?preferredDevice:devices.includes("cpu")?"cpu":devices[0]??"";
+  const [setupSubmitting,setSetupSubmitting]=useState(false);
+  const [lastLinkUsedDownloader,setLastLinkUsedDownloader]=useState(false);
   const [sheet,setSheet]=useState("");const [sheetId,setSheetId]=useState("");const [lineMap,setLineMap]=useState<number[]>([]);
   const [sheetColors,setSheetColors]=useState(true);const [sheetZoom,setSheetZoom]=useState(1);
   const [source,setSource]=useState("file");
@@ -46,7 +59,7 @@ export default function Converter({active,showPiano=true,onError}:{active:boolea
   useEffect(()=>{
     let disposed=false;
     setReady(false);setLoadError("");
-    if(runtime?.status.installed&&!runtime.status.installing&&!runtime.status.validating)void run(async()=>{
+    if(api.desktop)void run(async()=>{
       try {
         await converterRequest("/api/health");
         const [library,h,saved]=await Promise.all([converterRequest<{midi_files:MidiFile[]}>("/api/midi-files"),converterRequest<History[]>("/api/history?limit=10000"),converterRequest<Values>("/api/settings")]);
@@ -58,7 +71,7 @@ export default function Converter({active,showPiano=true,onError}:{active:boolea
       }catch(e){if(!disposed)setLoadError(api.errorText(e));}
     });
     return()=>{disposed=true;};
-  },[runtime?.status.installed,runtime?.status.installing,runtime?.status.validating,runtime?.status.environment?.python,retry]);
+  },[retry]);
   useEffect(()=>{if(!ready||!active)return;const update=()=>void run(refresh);window.addEventListener("focus",update);update();return()=>window.removeEventListener("focus",update);},[ready,active]);
   const selectedRef=useRef(selected);selectedRef.current=selected;
   function chooseMidi(filename:string){selectedRef.current=filename;generation.current++;setSelected(filename);setSheet("");setSheetId("");setLineMap([]);}
@@ -70,7 +83,7 @@ export default function Converter({active,showPiano=true,onError}:{active:boolea
   }
   useEffect(()=>{let disposed=false;let stop=()=>{};void listen<SheetContent>("sheet-content",e=>{if(!disposed)acceptSheet(e.payload);}).then(f=>{if(disposed)f();else stop=f;});return()=>{disposed=true;stop();};},[]);
   const openVisualizer=(filename:string)=>run(()=>invoke("open_visualizer",{midiFilename:filename}));
-  async function upload(kind:string){const result=await dialog<{task_id?:string;midi_filename?:string;copied?:number;midis?:number;history?:number;skipped?:number}|null>("converter_pick",{kind,device});if(!result)return;if(result.task_id){setJobId(result.task_id);setJob({status:"queued"});}if(result.midi_filename){chooseMidi(result.midi_filename);setSection("Library");setMessage("MIDI imported.");}if(result.copied!==undefined){setSection("Library");setMessage(`Imported ${result.midis??0} MIDI files and ${result.history??0} history entries · ${result.copied} files copied${result.skipped?` · ${result.skipped} already present`:""}.`);}await refresh();}
+  async function upload(kind:string){const result=await dialog<{task_id?:string;midi_filename?:string;copied?:number;midis?:number;history?:number;skipped?:number}|null>("converter_pick",{kind,device:device||"cpu"});if(!result)return;if(result.task_id){setLastLinkUsedDownloader(false);setJobId(result.task_id);setJob({status:"queued"});}if(result.midi_filename){chooseMidi(result.midi_filename);setSection("Library");setMessage("MIDI imported.");}if(result.copied!==undefined){setSection("Library");setMessage(`Imported ${result.midis??0} MIDI files and ${result.history??0} history entries · ${result.copied} files copied${result.skipped?` · ${result.skipped} already present`:""}.`);}await refresh();}
   const importLibrary=()=>run(()=>upload("import"));
   function setting(key:string,value:unknown){setSettings(s=>({...s,[key]:value}));}
   async function savePreference(key:"always_open_float"|"compute_device",value:boolean|string){
@@ -104,25 +117,29 @@ export default function Converter({active,showPiano=true,onError}:{active:boolea
     await invoke("generate_sheet",{midiFilename:filename,settings,pianoOptions:{},expectedRevision:null});
   });}
   function sheetOption(key:string,value:unknown){setting(key,value);if(sheet&&ready&&!busy)void run(()=>generateSheet({[key]:value}));}
-  const installed=!!runtime?.status.installed;
-  const setupBusy=!!(runtime?.status.installing||runtime?.status.validating);
-  const setup=(command:string,args:Record<string,unknown>,pick=false)=>run(async()=>{
-    await (pick?dialog:invoke)(command,args);
-    setRuntime(await invoke<RuntimeStatus>("converter_status"));
-  });
-  const useEnvironment=(recheck=false)=>setup("converter_use_environment",{recheck},!recheck);
-  const installConverter=()=>setup("converter_install",{variant:installVariant});
-  const available=!!runtime?.variants.includes(installVariant);
-  const phase=runtime?.status.phase??(runtime?.status.validating?"checking":"downloading");
-  const setupLabel=({downloading:"Downloading Python…",extracting:"Preparing Python…","python-packages":"Installing Python packages…",torch:"Installing conversion engine…",converter:"Installing model and Piano notation…",checking:"Checking conversion and Piano…",cancelling:"Cancelling setup…"} as Record<string,string>)[phase]??"Setting up Converter…";
-  const setupProgress=phase==="downloading"&&!!runtime?.status.total;
-  useEffect(()=>{
-    if(!installed||setupBusy||runtime?.status.error||runtime?.status.environment?.devices?.length)return;
-    const key=runtime?.status.environment?.python??`${runtime?.status.installed}:${runtime?.status.runtime_version}`;
-    if(checkedRuntimes.current.has(key))return;
-    checkedRuntimes.current.add(key);
-    void useEnvironment(true);
-  },[installed,setupBusy,runtime?.status.error,runtime?.status.environment?.python,runtime?.status.environment?.devices?.length]);
+  const hasAudio=devices.length>0;
+  const setupDevice=runtime?.variants.includes(preferredDevice)?preferredDevice:runtime?.variants[0];
+  const setupBusy=setupSubmitting||!!runtime?.status.installing;
+  const downloader=runtime?.components.downloader;
+  const linkKind=linkType(url);
+  const needsLinkSetup=!!runtime&&(linkKind==="download"||!url.trim())&&
+    (!hasAudio||!downloader||(!url.trim()&&!runtime.components.javascript));
+  const setup=async(command:string,args:Record<string,unknown>,pick=false)=>{
+    setSetupSubmitting(true);
+    try{await (pick?dialog:invoke)(command,args);}catch(e){onError(api.errorText(e));}
+    finally{try{setRuntime(await invoke<RuntimeStatus>("converter_status"));}catch(e){onError(api.errorText(e));}finally{setSetupSubmitting(false);}}
+  };
+  const install=(variant:string)=>setup("converter_install",{variant});
+  const phase=runtime?.status.phase??"";
+  const setupItem=setupItems[runtime?.status.component??""]??"conversion tools";
+  const setupLabel=({preparing:`Preparing ${setupItem}…`,downloading:`Downloading ${setupItem}…`,extracting:`Unpacking ${setupItem}…`,checking:`Checking ${setupItem}…`,cancelling:"Cancelling setup…"} as Record<string,string>)[phase]??"Preparing setup…";
+  const setupProgress=!!runtime?.status.total;
+  const toolsDisabled=!ready||!runtime||busy||setupBusy||!!jobId;
+  async function convertLink(){
+    setLastLinkUsedDownloader(linkKind==="download");
+    try{const result=await converterRequest<{task_id:string}>("/api/convert",{media_url:url,device:device||"cpu"});setJobId(result.task_id);setJob({status:"queued"});}
+    catch(e){setJob({status:"error",error:api.errorText(e)});}
+  }
   const query=search.trim().toLowerCase();
   const matchingFiles=files.filter(f=>`${displayName(f.filename)} ${f.video_title} ${f.source_type}`.toLowerCase().includes(query));
   const pages=Math.max(1,Math.ceil(matchingFiles.length/24)),browsePages=Math.max(1,Math.ceil(files.length/24));
@@ -143,41 +160,48 @@ export default function Converter({active,showPiano=true,onError}:{active:boolea
     {!api.desktop&&<p className="notice">Conversion and file imports work in the desktop app.</p>}
     {api.desktop&&!runtime&&<p className="help" role="status">Checking setup…</p>}
     {loadError&&<div className="notice error" role="alert"><strong>Could not start the converter.</strong><p>{loadError}</p><button disabled={busy} onClick={()=>setRetry(n=>n+1)}>Retry startup</button></div>}
-    {installed&&!ready&&!loadError&&!setupBusy&&<p className="help" role="status">Starting converter…</p>}
-    {setupBusy&&section!=="Convert"&&<p className="help" role="status">Setting up…</p>}
-    {section==="Convert"&&<details className="converter-setup" open={!installed||setupBusy||!!runtime?.status.error||runtime?.status.environment?.piano_notation===false}>
-      <summary>Runtime setup</summary>
-      {installed?<p className="help">{runtime?.status.environment?.piano_notation?"Piano ready":"Piano needs a setup check"} · {devices.map(d=>({cpu:"CPU",cuda:"NVIDIA CUDA",mps:"Apple GPU"})[d]??d).join(", ")}</p>:<><h2>Install Converter</h2><p className="help">Setup installs Python and the required packages automatically. Conversion runs on your computer.</p></>}
-      {runtime&&runtime.variants.length>1&&<label className="field">Processing<select value={installVariant} disabled={setupBusy} onChange={e=>setInstallVariant(e.target.value)}>{runtime.variants.map(variant=><option key={variant} value={variant}>{variant==="cpu"?"CPU · Recommended":"NVIDIA GPU · Includes CPU"}</option>)}</select></label>}
-      {available&&<p className="help">{installVariant==="cuda"?"Downloads several GB. Allow 12 GB free disk space; requires a compatible NVIDIA GPU.":"Allow 4 GB free disk space. An internet connection is needed during setup."}{runtime?.platform==="macos-aarch64"?" Apple GPU is enabled if its check passes.":""}</p>}
-      <div className="button-row">
-        <button className="primary" disabled={!api.desktop||busy||setupBusy||!!jobId||!available} onClick={()=>void installConverter()}>{runtime?.status.error?"Retry setup":!installed?"Install Converter":runtime?.status.runtime_version===runtime?.version&&runtime?.status.installed===installVariant&&runtime?.status.environment?.piano_notation?"Reinstall Converter":"Update Converter"}</button>
-        {installed&&<button disabled={busy||setupBusy||!!jobId} onClick={()=>void useEnvironment(true)}>Check again</button>}
-        {setupBusy&&<button disabled={phase==="cancelling"} onClick={()=>void invoke("converter_stop")}>Cancel setup</button>}
-      </div>
-      {setupBusy&&<div className="runtime-progress" role="status"><p>{setupLabel}</p><progress aria-label="Runtime setup progress" max={runtime?.status.total||1} value={setupProgress?runtime?.status.received:undefined}/><small>{setupProgress?`${size(runtime?.status.received??0)} / ${size(runtime?.status.total??0)}`:"This can take several minutes. Keep lazymidi open."}</small></div>}
-      {runtime?.status.error&&<div className="notice error" role="alert"><p>{runtime.status.error.toLowerCase().includes("cancelled")?"Setup cancelled.":"Setup did not finish. Check your connection and free disk space, then retry."}</p><details><summary>Error details</summary><pre>{runtime.status.error}</pre></details></div>}
-      {runtime&&!available&&<p className="help">Automatic setup is unavailable on this computer. Use an existing environment under Advanced setup.</p>}
-      <details className="converter-advanced"><summary>Advanced setup</summary>
-        <div className="button-row"><button disabled={!api.desktop||busy||setupBusy||!!jobId} onClick={()=>void useEnvironment()}>Use existing converter environment</button></div>
-        <p className="help">Choose a compatible Python environment folder. Its packages will be checked without changing them.</p>
-        {runtime?.status.environment&&<p className="help runtime-details">Python {runtime.status.environment.python_version} · PyTorch {runtime.status.environment.torch_version}<br/>{runtime.status.environment.python}</p>}
-        {(runtime?.status.environment?.cuda_error||runtime?.status.environment?.mps_error)&&<p className="help runtime-details">{runtime.status.environment.cuda_error||runtime.status.environment.mps_error}</p>}
-      </details>
-    </details>}
-    {runtime&&!installed&&!setupBusy&&section!=="Convert"&&<p className="help">Install a runtime in Convert to use your MIDI files here.</p>}
+    {api.desktop&&!ready&&!loadError&&<p className="help" role="status">Opening MIDI library…</p>}
       {section==="Convert"&&<div className="split converter-workflow"><section className="primary-panel"><h2>Convert piano audio</h2>
         <div className="segmented converter-source" role="group" aria-label="Conversion source"><button aria-pressed={source==="file"} onClick={()=>setSource("file")}>Local file</button><button aria-pressed={source==="link"} onClick={()=>setSource("link")}>Media link</button></div>
-        {source==="file"?<div className="converter-drop"><button className="primary" disabled={!ready||busy||!!jobId} onClick={()=>void run(()=>upload("media"))}>Choose audio or video</button><p className="help">MP3, WAV, FLAC, MP4 and more</p></div>:<div className="converter-link"><label className="field">Media link<input value={url} onChange={e=>setUrl(e.target.value)} placeholder="YouTube, TikTok or Discord media URL"/></label>
-        <div className="button-row"><button className="primary" disabled={!ready||busy||!!jobId||!url.trim()} onClick={()=>void run(async()=>{const result=await converterRequest<{task_id:string}>("/api/convert",{media_url:url,device});setJobId(result.task_id);setJob({status:"queued"});})}>Convert link</button>{jobId&&<button onClick={()=>void run(()=>converterRequest(`/api/stop/${jobId}`,{}))}>Cancel</button>}</div></div>}
-        <details className="converter-advanced"><summary>Processing options</summary><label className="field">Compute device<select value={device} disabled={!ready||busy} onChange={e=>void run(()=>savePreference("compute_device",e.target.value))}><option value="cpu">CPU · 2 threads</option><option value="cuda" disabled={!devices.includes("cuda")}>NVIDIA CUDA</option>{(runtime?.platform?.startsWith("macos")||devices.includes("mps"))&&<option value="mps" disabled={!devices.includes("mps")}>Apple GPU</option>}</select></label>{device!==settings.compute_device&&<p className="help">Using CPU until your saved GPU choice is available.</p>}</details>
-        {job&&<div className="control-block" role="status"><h2>{job.status==="completed"?"MIDI ready":job.status==="error"?"Conversion failed":job.status==="cancelled"?"Conversion cancelled":"Converting…"}</h2><p>{job.error??job.progress??displayName(job.midi_name??"")}</p>{jobId&&source==="file"&&<button onClick={()=>void run(()=>converterRequest(`/api/stop/${jobId}`,{}))}>Cancel</button>}{job.status==="completed"&&<div className="button-row"><button className="primary" disabled={!ready||busy||!job.midi_name} onClick={()=>openSheet(job.midi_name!)}>QWERTY</button>{showPiano&&<button disabled={!ready||busy||!job.midi_name} onClick={()=>openPiano(job.midi_name!)}>Piano</button>}<button disabled={!ready||busy||!job.midi_name} onClick={()=>void openVisualizer(job.midi_name!)}>Preview piano</button><button onClick={()=>setSection("Library")}>Open in Library</button></div>}{job.status==="error"&&device==="cuda"&&<button onClick={()=>void run(async()=>{await savePreference("compute_device","cpu");setMessage("CPU selected. Submit the file or link again to retry.");})}>Use CPU for retry</button>}</div>}
+        {source==="file"?<div className="converter-drop">
+          {runtime&&!hasAudio?<><button className="primary" disabled={toolsDisabled||!setupDevice} onClick={()=>setupDevice&&void install(setupDevice)}>Set up audio conversion</button>
+            <p className="help">{setupDevice?"Download once to turn piano recordings into MIDI on this computer.":"Audio conversion is unavailable on this platform."}</p></>:
+            <><button className="primary" disabled={toolsDisabled} onClick={()=>void run(()=>upload("media"))}>Choose audio or video</button><p className="help">MP3, WAV, FLAC, MP4 and more</p></>}
+        </div>:<div className="converter-link">
+          <label className="field">Media link<input value={url} onChange={e=>setUrl(e.target.value)} placeholder="YouTube, TikTok, Discord or MuseScore URL"/></label>
+          {needsLinkSetup&&<p className="help">One-time setup for converting YouTube, TikTok and Discord links. MuseScore MIDI links work immediately.</p>}
+          <div className="button-row">
+            {needsLinkSetup?<button className="primary" disabled={toolsDisabled||!setupDevice} onClick={()=>void setup("converter_install",{variant:"media-links",device:setupDevice})}>Set up media links</button>:
+              <button className="primary" disabled={toolsDisabled||!url.trim()} onClick={()=>void run(convertLink)}>Convert link</button>}
+            {jobId&&<button onClick={()=>void run(()=>converterRequest(`/api/stop/${jobId}`,{}))}>Cancel</button>}
+          </div>
+        </div>}
+        {setupBusy&&<div className="runtime-progress" role="status"><p>{setupLabel}</p><progress aria-label="Setup progress" max={runtime?.status.total||1} value={setupProgress?runtime?.status.received:undefined}/>{setupProgress&&<small>{size(runtime?.status.received??0)} / {size(runtime?.status.total??0)}</small>}<button disabled={phase==="cancelling"} onClick={()=>void invoke("converter_stop").catch(e=>onError(api.errorText(e)))}>Cancel setup</button></div>}
+        {runtime?.status.error&&<div className="notice error" role="alert">{runtime.status.error}</div>}
+        {setupDevice&&<details className="converter-advanced"><summary>Advanced options</summary>
+          <label className="field">Preferred device<select value={setupDevice} disabled={toolsDisabled} onChange={e=>void run(()=>savePreference("compute_device",e.target.value))}>
+            {runtime?.variants.map(d=><option key={d} value={d}>{deviceNames[d]??d}</option>)}
+          </select></label>
+          {device&&device!==preferredDevice&&<p className="help">Currently using {deviceNames[device]??device}. Your preferred device will be used once available.</p>}
+          <div className="source-actions">
+            {hasAudio&&<button disabled={toolsDisabled} onClick={()=>void install(setupDevice)}>{devices.includes(setupDevice)?"Restore standard model":`Set up ${deviceNames[setupDevice]??setupDevice}`}</button>}
+            <button disabled={toolsDisabled} onClick={()=>void setup("converter_use_environment",{device:setupDevice},true)}>Use custom model folder…</button>
+          </div>
+          <p className="help">Choose a folder only if you have your own Transkun ONNX model.</p>
+          {source==="link"&&<><h3>Link downloader</h3>
+            <p className="help">{downloader?`Using yt-dlp ${downloader.version} (${downloader.channel}). `:""}Nightly releases include the latest site fixes.</p>
+            <div className="source-actions">
+              {downloader&&<button disabled={toolsDisabled} onClick={()=>void install("update-link-tools")}>Update link tools</button>}
+              <button disabled={toolsDisabled} onClick={()=>void install(downloader?.channel==="nightly"?"downloader-stable":"downloader-nightly")}>{downloader?.channel==="nightly"?"Switch to stable downloader":"Use nightly downloader"}</button>
+            </div></>}
+        </details>}
+        {job&&<div className="control-block" role="status"><h2>{job.status==="completed"?"MIDI ready":job.status==="error"?"Conversion failed":job.status==="cancelled"?"Conversion cancelled":"Converting…"}</h2><p>{job.error??job.progress??displayName(job.midi_name??"")}</p>{jobId&&source==="file"&&<button onClick={()=>void run(()=>converterRequest(`/api/stop/${jobId}`,{}))}>Cancel</button>}{job.status==="completed"&&<div className="button-row"><button className="primary" disabled={!ready||busy||!job.midi_name} onClick={()=>openSheet(job.midi_name!)}>QWERTY</button>{showPiano&&<button disabled={!ready||busy||!job.midi_name} onClick={()=>openPiano(job.midi_name!)}>Piano</button>}<button disabled={!ready||busy||!job.midi_name} onClick={()=>void openVisualizer(job.midi_name!)}>Preview piano</button><button onClick={()=>setSection("Library")}>Open in Library</button></div>}{job.status==="error"&&lastLinkUsedDownloader&&<div><p>Update link tools, then try the link again.</p><button disabled={toolsDisabled} onClick={()=>void install("update-link-tools")}>Update link tools</button></div>}{job.status==="error"&&device!=="cpu"&&devices.includes("cpu")&&<button onClick={()=>void run(async()=>{await savePreference("compute_device","cpu");setMessage("CPU selected. Submit the file or link again to retry.");})}>Use CPU for retry</button>}</div>}
         <p className="help">Best for solo piano. Mixed instruments may produce extra or missing notes.</p></section>
         <aside className="secondary-panel"><h2>MIDI library</h2><div className="button-row"><button disabled={!ready||busy} onClick={()=>void run(()=>upload("midi"))}>Import MIDI</button><button disabled={!ready} onClick={()=>setSection("Library")}>Open Library ({files.length})</button></div>
-          <button disabled={!ready||busy||!!jobId} onClick={()=>void importLibrary()}>Import MIDI folder</button>
+          <button disabled={!ready||busy||setupBusy||!!jobId} onClick={()=>void importLibrary()}>Import MIDI folder</button>
           {files.slice(0,3).map(f=><div className="details-row converter-recent" key={f.filename}><span title={displayName(f.video_title||f.filename)}>{displayName(f.video_title||f.filename)}</span><div className="song-sheet-actions"><button disabled={!ready||busy} onClick={()=>openSheet(f.filename)}>QWERTY</button>{showPiano&&<button disabled={!ready||busy} onClick={()=>openPiano(f.filename)}>Piano</button>}</div></div>)}
         </aside></div>}
-      {section==="Library"&&<section className="converter-library-section"><div className="button-row converter-library-toolbar"><input aria-label="Search library" placeholder="Search library…" value={search} onChange={e=>setSearch(e.target.value)}/><div className="library-toolbar-actions"><button disabled={!ready||busy} onClick={()=>void run(refresh)}>Refresh</button><button disabled={!ready||busy} onClick={()=>void run(()=>upload("midi"))}>Import MIDI</button><button disabled={!ready||busy||!!jobId} onClick={()=>void importLibrary()}>Import MIDI folder</button></div></div>
+      {section==="Library"&&<section className="converter-library-section"><div className="button-row converter-library-toolbar"><input aria-label="Search library" placeholder="Search library…" value={search} onChange={e=>setSearch(e.target.value)}/><div className="library-toolbar-actions"><button disabled={!ready||busy} onClick={()=>void run(refresh)}>Refresh</button><button disabled={!ready||busy} onClick={()=>void run(()=>upload("midi"))}>Import MIDI</button><button disabled={!ready||busy||setupBusy||!!jobId} onClick={()=>void importLibrary()}>Import MIDI folder</button></div></div>
         <div className="converter-library-content" ref={libraryScroll}><div className="converter-library">{matchingFiles.slice(currentPage*24,(currentPage+1)*24).map(f=><article className="song-card" key={f.filename} aria-label={displayName(f.video_title||f.filename)}>
           <SongPreview title={displayName(f.video_title||f.filename)} thumbnail={f.thumbnail_url} disabled={!ready||busy} onClick={()=>void openVisualizer(f.filename)}/>
           <div className="song-card-info"><h2 title={displayName(f.video_title||f.filename)}>{displayName(f.video_title||f.filename)}</h2><small>{f.time_str} · {size(f.file_size)} · {f.source_type||"MIDI"}</small></div>

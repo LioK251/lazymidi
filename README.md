@@ -24,10 +24,10 @@ Windows builds are unsigned, and macOS builds use ad-hoc signing. The macOS pack
 | Goal | Where to start |
 | --- | --- |
 | **Play virtual piano** | Choose **MIDI Controller** or **Analog Keyboard** in **Play**. Select the **Visual Pianos · 88 keys** profile and enable **MIDI → QWERTY**. |
-| **Convert audio to MIDI** | Enable **Converter** in Settings, then open **Convert → Runtime setup → Install Converter**. Once setup finishes, select an audio file or paste a supported media link. |
-| **Read or export a sheet** | Choose **Sheet** on a Library card. **QWERTY** shows game keys and exports a full-sheet PNG. **Piano** shows staff notation with playback, MusicXML export, and printing to PDF. |
+| **Convert audio to MIDI** | Enable **Converter tab** in **Settings → Modules** and choose **Apply settings**. For local audio or video, choose **Convert → Local file → Set up audio conversion** once. For YouTube, TikTok or Discord attachments, choose **Convert → Media link → Set up media links**. You can run setup before pasting a link. |
+| **Read or export a sheet** | Open **Library → Import MIDI**, or choose an existing song. **Sheet** opens game keys with PNG export. The floating viewer’s **Piano** view adds staff notation with playback, MusicXML export and printing to PDF. These features work as soon as Converter is enabled. |
 | **Make a piano-roll video** | Open a Library preview, adjust **Appearance**, and choose **Render video** to export a WebM at the song’s original tempo. Add an `.sf2` piano from the **SoundFont** dropdown. |
-| **Queue conversions from Chromium** | Load the unpacked extension and keep Converter running. Submit supported media from YouTube, TikTok, or Discord and follow each job in the popup. [Extension setup](extension/README.md) |
+| **Queue conversions from Chromium** | Load the unpacked extension and keep Converter running. Send YouTube, TikTok or Discord media and follow each job in the popup. Downloadable MuseScore MIDI imports work as soon as Converter is enabled. [Extension setup](extension/README.md) |
 
 The optional **Transposer** sends a transpose sequence to the game. Assign the game’s Up/Down keys and open the floating monitor to use it. Start the game at transpose 0 so the monitor can track each change. [Transposer setup](docs/optional-modules.md)
 
@@ -74,7 +74,7 @@ Destination routes belong to the active profile; project files store notes, gate
 
 ## Develop and build
 
-Install Node 22+ and stable Rust **1.91+**, plus the [Tauri platform prerequisites](https://v2.tauri.app/start/prerequisites/). The lockfile includes newer transitive dependencies, so 1.91 is the tested toolchain. Run:
+Use Node.js 24 (the version used in CI) and stable Rust **1.91+**. Install the prerequisites for your platform before starting the desktop app. [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
 
 ```sh
 npm ci --ignore-scripts
@@ -89,17 +89,17 @@ cargo test -p lazymidi-core --no-default-features
 cargo clippy --workspace --all-targets -- -D warnings
 npm test
 npm run build
-python converter/test_environment.py
-# Service tests need no model/GPU:
-python -m pip install -r converter/requirements-test.txt
-python converter/test_service.py
-python converter/test_piano_sheet.py
 cargo fetch --locked
 npm run notices
+```
+
+To build the Windows x64 installer, download `runtime-tools-windows-x86_64` from a successful **Runtime tools** workflow run. Extract it into `converter/runtime-tools/` so `ffmpeg.exe` and `ffprobe.exe` are directly inside that folder. Then build the installer. [Runtime tools workflow](https://github.com/LioK251/lazymidi/actions/workflows/runtime-tools.yml)
+
+```sh
 npm run bundle -- --bundles nsis
 ```
 
-Prepare the platform tools with the **Runtime tools** workflow before packaging. The Linux packages workflow includes the ALSA runtime dependency. The macOS DMG workflow builds and bundles the Wooting SDK for each architecture. The SDK loader is an optional core Cargo feature. [Build and qualification](docs/optional-modules.md#build-and-qualification)
+The Rust workspace includes the converter, MIDI parser, sheet generators and Transkun inference. PyTorch is a development dependency for exporting a compatible custom checkpoint or comparing model output. Linux packages include the ALSA runtime dependency. The macOS DMG workflow builds and bundles the Wooting SDK for each architecture. [Build and qualification](docs/optional-modules.md#build-and-qualification)
 
 The **macOS DMG** workflow in [GitHub Actions](https://github.com/LioK251/lazymidi/actions/workflows/macos-build.yml) builds separate Apple Silicon (`aarch64`) and Intel (`x86_64`) DMGs for macOS 14+. The apps use ad-hoc signatures and are not notarized. Real-device MIDI, keyboard permission, Wooting and Roblox checks remain hardware-dependent. Converter runtimes are downloaded separately from inside the app.
 
@@ -126,4 +126,6 @@ Adapters being present does not imply hardware qualification. See [testing](docs
 
 ## Licensing
 
-Original code is MIT. Adapted Wooting analog calculations, ArijanJ keyboard/game translations, Multi-Transpose behavior and mp3converter components retain their notices in `THIRD_PARTY_NOTICES` and the bundled license files. The app downloads Python, PyTorch and the piano model only when Converter is installed. It bundles an LGPL FFmpeg build and a small ncls wheel so setup needs no compiler. Dependency licenses are retained; matching [FFmpeg/OpenSSL/LAME sources](https://lazymidi.vercel.app/third-party/) and the build recipe are available. The macOS packages include Wooting’s MPL 2.0 SDK and its license. The visualizer includes LGPL FluidSynth with its license, source archive and rebuild instructions. Regenerate application dependency notices with `npm run notices` before packaging.
+Original code is MIT. Adapted Wooting analog calculations, ArijanJ keyboard/game translations, Multi-Transpose behavior and mp3converter components retain their notices in `THIRD_PARTY_NOTICES` and the bundled license files. Audio setup downloads Microsoft's ONNX Runtime and TuesdayCrowd’s MIT-licensed ONNX export of Transkun 2.0.1. Optional media tools use official yt-dlp and Deno releases. [Model and weights](https://huggingface.co/TuesdayCrowd/transkun-onnx/blob/main/README.md) · [ONNX Runtime](https://github.com/microsoft/onnxruntime)
+
+The app bundles an LGPL FFmpeg build with its build recipe. The macOS packages include Wooting’s MPL 2.0 SDK and its license. The visualizer includes LGPL FluidSynth with its license, source archive and rebuild instructions. Regenerate application dependency notices with `npm run notices` before packaging. [Matching FFmpeg, OpenSSL and LAME sources](https://lazymidi.vercel.app/third-party/)

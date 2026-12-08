@@ -1,5 +1,75 @@
 # Verification and release qualification
 
+## 0.2.4 native converter on Windows
+
+The extracted Windows x64 portable ZIP passed library-only startup and full
+audio jobs on CPU and NVIDIA CUDA. Each device started with an empty component
+directory. The desktop app inherited only Windows system folders on its
+executable search path. The normal job queue converted an original C4–E4–G4
+WAV through bundled FFmpeg, saved the MIDI in the library, recorded its history
+and generated Piano notation with all three pitches. The source audio hash
+stayed the same. The official stable and nightly yt-dlp installs and optional
+Deno install also passed. With the simplified setup screen, 93 Rust tests and
+all 200 frontend and extension tests passed. Strict Clippy passed for the workspace.
+In the packaged app, local audio setup showed progress and could be cancelled.
+A single click on **Set up media links** completed the CPU model check,
+installed stable yt-dlp and Deno, and enabled **Convert link** with the
+original URL still in the input.
+
+The timing fixture contains 21.8 seconds of piano audio and 35 notes across
+multiple Transkun segments. Each result is the median of three fresh worker
+processes on a Ryzen 7 7800X3D and RTX 5080, with warm filesystem and driver
+caches. Wall time includes process startup, model loading, transcription and
+MIDI writing. Both workers received the same decoded WAV. Peak working set
+measures host RAM. The original worker used its shipping two CPU threads and
+the Rust worker used its shipping limit of eight.
+
+| Worker | CPU elapsed | CPU peak RAM | CUDA elapsed | CUDA peak host RAM |
+| --- | ---: | ---: | ---: | ---: |
+| Python / PyTorch | 20.58 s | 1,844 MiB | 7.25 s | 1,584 MiB |
+| Rust / ONNX Runtime | 8.04 s | 1,300 MiB | 2.19 s | 1,172 MiB |
+
+Both native devices matched the reference pitches, note-on and note-off ticks
+and velocities on this fixture. A stereo recording with opposite channel
+polarity also matched the CPU reference. Separate decoder tests exercise
+sustain and soft-pedal events. A compatible custom checkpoint exported with
+the included developer tool passed the original MIDI comparison.
+
+With only the app's private CUDA libraries and the Windows driver on the
+worker's search path, the 21.8-second fixture took about 82 seconds with an
+empty driver cache and about 2.1 seconds once fully warmed. The install-time
+probe checks actual GPU kernel execution. The verified Windows CPU model and
+native runtime occupied 71 MiB. The optional Windows CUDA user-mode libraries
+alone added about 2.1 GiB.
+
+For QWERTY, 54 comparisons across six MIDI files matched the original text
+and chord-to-line mappings byte for byte. The combined generation time was
+35 ms in Rust and 699 ms in Python. For Piano, four existing songs took
+26–51 ms each for standard notation in a Rust debug process, versus
+2.95–8.62 s with the Python module already loaded. In both rhythm modes all
+eight MusicXML scores rendered in Edge. Measure counts, key signatures and
+selected playback events matched. Engraving choices can change the number of
+written notes and rests.
+
+An isolated 35-note MIDI also exercised the service handlers. The table shows
+the first request and the median of five subsequent requests in milliseconds,
+aggregated across three fresh processes. Rust used the release profile. The
+Flask baseline includes its authenticated handler and JSON response. Neither
+column includes the desktop UI.
+
+| Operation | Rust first / warm | Python first / warm |
+| --- | ---: | ---: |
+| List library | 0.631 / 0.091 | 7.103 / 0.742 |
+| Generate QWERTY | 0.275 / 0.142 | 3.453 / 2.208 |
+| Generate Piano | 0.254 / 0.169 | 777.861 / 93.847 |
+
+The Rust service opened in 1.78 ms inside the running app process. Launching
+the old Python worker and waiting for its loopback listener took 488 ms.
+
+Linux and macOS runtime archive compatibility was checked against the packaged
+OS targets. The native packaging workflows exercise those platforms. These
+local timings cover Windows and the two LazyMIDI workers.
+
 ## Version 0.2.0 release qualification — 2026-11-12
 
 On 2026-11-12 the user confirmed the fixes and explicitly approved GitHub

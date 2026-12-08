@@ -1,0 +1,3 @@
+Run scripts/build-runtime-ffmpeg.sh and scripts/prepare-runtime-tools.py to populate
+this directory with the platform's ffmpeg and ffprobe executables for packaging.
+TransKun model files are installed separately by LazyMIDI.

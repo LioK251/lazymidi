@@ -16,7 +16,7 @@ function connect() {
         }
       }catch{/* Try the next local converter port. */}finally{clearTimeout(timer);}
     }
-    throw new Error('Open lazymidi with Converter enabled and a compatible Python environment selected.');
+    throw new Error('Open lazymidi and enable Converter in Settings.');
   })().catch(error=>{connecting=null;throw error;});
   return connecting;
 }

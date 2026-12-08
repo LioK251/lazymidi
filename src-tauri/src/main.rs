@@ -9,7 +9,24 @@ use tauri::Manager;
 
 fn main() {
     let mut arguments = std::env::args_os().skip(1);
-    let smoke_path = if arguments.next().is_some_and(|a| a == "--smoke-test") {
+    let command = arguments.next();
+    match command.as_deref().and_then(|s| s.to_str()) {
+        Some(flag @ ("--transkun-worker" | "--transkun-probe")) => {
+            std::process::exit(converter::transcription_child(
+                arguments.collect(),
+                flag == "--transkun-probe",
+            ));
+        }
+        Some("--verify-native-engine") => {
+            if let Err(error) = converter::verify_engine(arguments.collect()) {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
+            return;
+        }
+        _ => {}
+    }
+    let smoke_path = if command.is_some_and(|a| a == "--smoke-test") {
         arguments.next().map(std::path::PathBuf::from)
     } else {
         None
@@ -25,7 +42,6 @@ fn main() {
     let smoke_overlays = smoke_path.is_some() && smoke_flags.iter().any(|a| a == "--overlays");
     let smoke_converter = smoke_path.is_some() && smoke_flags.iter().any(|a| a == "--converter");
     let converter = converter::Converter::default();
-    let converter_control = converter.control.clone();
     let converter_cancel = converter.cancel.clone();
     tauri::Builder::default()
         .register_asynchronous_uri_scheme_protocol("converter", |context, request, responder| {
@@ -45,7 +61,6 @@ fn main() {
             sheet_generation: std::sync::atomic::AtomicU64::new(0),
             visualizer: std::sync::Mutex::new(serde_json::json!({"revision":0})),
             converter: std::sync::Mutex::new(converter),
-            converter_control,
             converter_cancel,
         })
         .invoke_handler(tauri::generate_handler![
@@ -113,7 +128,6 @@ fn main() {
                         }
                     }
                     if !snapshot.settings.show_converter && !state.smoke_converter {
-                        state.converter_control.stop();
                         state
                             .converter_cancel
                             .store(true, std::sync::atomic::Ordering::Release);
@@ -238,7 +252,6 @@ fn main() {
                         }
                     }
                     overlays::save_all(&handle);
-                    state.converter_control.stop();
                     state
                         .converter_cancel
                         .store(true, std::sync::atomic::Ordering::Release);

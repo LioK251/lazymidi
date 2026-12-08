@@ -64,11 +64,13 @@ jobs:
             target/runtime-ffmpeg/install/licenses/**
           if-no-files-found: error
           retention-days: 7
-      - name: Prepare bundled tools and compiler-free setup wheel
+      - name: Prepare FFmpeg, ffprobe and licenses
         run: python -B scripts/prepare-runtime-tools.py
       - uses: actions/upload-artifact@v4
         with:
           name: runtime-tools-${{ matrix.platform }}
-          path: converter/runtime-tools/**
+          path: |
+            converter/runtime-tools/ff*
+            converter/runtime-tools/licenses/**
           if-no-files-found: error
           retention-days: 7

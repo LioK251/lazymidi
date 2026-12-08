@@ -18,7 +18,6 @@ pub struct App {
     pub sheet_generation: std::sync::atomic::AtomicU64,
     pub visualizer: Mutex<serde_json::Value>,
     pub converter: Mutex<crate::converter::Converter>,
-    pub converter_control: std::sync::Arc<crate::converter::Control>,
     pub converter_cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 #[derive(Debug, Serialize)]
@@ -52,6 +51,7 @@ pub async fn native_smoke_ready(app: tauri::AppHandle, error: Option<String>) ->
             .ok_or_else(|| "Native smoke mode is not enabled.".to_string())?;
         let snapshot = state.runtime.snapshot();
         let mut overlays = Vec::new();
+        let mut audio = None;
         if error.is_none() {
         if state.smoke_overlays {
             for name in ["monitor", "sheet"] {
@@ -83,16 +83,19 @@ pub async fn native_smoke_ready(app: tauri::AppHandle, error: Option<String>) ->
                 || cfg!(target_os = "macos") && (!visualizer.is_closable().map_err(|e|e.to_string())?
                     || !visualizer.is_minimizable().map_err(|e|e.to_string())?
                     || !visualizer.is_maximizable().map_err(|e|e.to_string())?) {return Err("Visualizer has incorrect platform window controls.".into());}
+            let wav = path.with_extension("wav");
+            if wav.is_file() {
+                audio = Some(crate::converter::smoke_audio(&app, &wav)?);
+            }
         }
         }
         config::atomic_save(
             path,
-            &serde_json::json!({"native_frontend_ready":error.is_none(),"error":error,"overlays":overlays,"converter":state.smoke_converter,"snapshot":snapshot}),
+            &serde_json::json!({"native_frontend_ready":error.is_none(),"error":error,"overlays":overlays,"converter":state.smoke_converter,"audio":audio,"snapshot":snapshot}),
         )?;
         if let Some(message) = &error {
             eprintln!("Native smoke check failed: {message}");
         }
-        state.converter_control.stop();
         state
             .converter_cancel
             .store(true, std::sync::atomic::Ordering::Release);
@@ -223,7 +226,6 @@ pub async fn shutdown(app: tauri::AppHandle) -> Result<(), Error> {
     tauri::async_runtime::spawn_blocking(move || {
         crate::overlays::save_all(&app);
         let state = app.state::<App>();
-        state.converter_control.stop();
         state
             .converter_cancel
             .store(true, std::sync::atomic::Ordering::Release);

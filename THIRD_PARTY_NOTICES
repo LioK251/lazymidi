@@ -82,12 +82,12 @@ Additional optional modules:
 6. mp3converter — MIT, Copyright (c) 2025-2026 LioK.
    https://github.com/LioK251/mp3converter
    Source revision 0c3b9e359f378f1e07537b63ca32c69e56491e0c.
-   Python conversion/sheet logic, visualizer and extension adapted.
+   Visualizer and browser extension adapted.
    SheetText.tsx adapts tempo grouping/color semantics from sheets-utils.js;
    React text rendering replaces generated HTML.
    Full MIT notice: converter/LICENSE and docs/licenses/mp3converter-LICENSE.txt.
-   Changes: authenticated local service, lazy model loading, two-thread worker,
-   atomic persistence, scoped file access, paired extension and React shell.
+   The current converter service, library, QWERTY sheet generator and piano
+   notation engine are implemented in Rust in this project.
 
 7. FluidSynth 2.3.0 with Emscripten patch — LGPL-2.1.
    Standalone JS/WASM binary from js-synthesizer 1.8.5, without libsndfile.
@@ -98,14 +98,21 @@ Additional optional modules:
    frontend notices. Matching source is included in the published package at
    https://registry.npmjs.org/mediabunny/-/mediabunny-1.66.4.tgz
 
-Runtime setup downloads Python, PyTorch and Transkun (including its pretrained
-model) directly into a private environment. Package licenses and exact installed
-versions are retained there. The application bundles FFmpeg 8.1.3 with OpenSSL
+Optional audio transcription uses the pretrained Transkun model by Yujia Yan
+and the ONNX export published by TuesdayCrowd. Setup downloads the model data
+and its MIT license from https://huggingface.co/TuesdayCrowd/transkun-onnx.
+Microsoft ONNX Runtime and its notices come from the upstream binary release.
+Optional NVIDIA CUDA and cuDNN libraries retain the licenses in their archives.
+Media downloads use the separately installed official standalone yt-dlp build
+from https://github.com/yt-dlp/yt-dlp or its nightly channel. Optional Deno
+comes from https://github.com/denoland/deno. Each component retains its terms.
+
+The application bundles FFmpeg 8.1.3 with OpenSSL
 3.5.9 and LAME 3.100, with GPL and nonfree components disabled (LGPL version 3).
 Its licenses and complete build recipe are in converter/runtime-tools/licenses/.
 Matching source archives: https://lazymidi.vercel.app/third-party/
-The bundled ncls 0.0.71 wheel includes its MIT license. Users may replace the
-FFmpeg executables in the installed Converter runtime. See docs/optional-modules.md.
+The desktop app uses the FFmpeg executables in its converter/runtime-tools
+resource directory. See docs/optional-modules.md.
 
 Browser extension MuseScore downloads:
 

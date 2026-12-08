@@ -1,10 +1,10 @@
 [workspace]
-members = ["crates/lazymidi-core", "src-tauri"]
+members = ["crates/lazymidi-core", "crates/lazymidi-transkun", "src-tauri"]
 default-members = ["crates/lazymidi-core"]
 resolver = "2"
 
 [workspace.package]
-version = "0.2.3"
+version = "0.2.4"
 edition = "2021"
 license = "MIT"
 rust-version = "1.91"

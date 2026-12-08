@@ -1352,7 +1352,6 @@ export default function App() {
                 <Toggle label="Converter tab" checked={working.show_converter} onChange={v=>editSettings(s=>{s.show_converter=v;})} />
                 <div className="settings-dependent"><Toggle label="Show Piano button" checked={working.show_piano_button} disabled={!working.show_converter} onChange={v=>editSettings(s=>{s.show_piano_button=v;})} /></div>
                 </div>
-                {state.settings.show_transposer&&<button onClick={()=>switchTab("Transposer")}>Open Transposer</button>}
               </div>
               <div className="control-block">
                 <h2>Wooting Analog SDK</h2>

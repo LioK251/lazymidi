@@ -32,8 +32,9 @@ describe("lazymidi interface", () => {
     fireEvent.click(screen.getByRole("tab",{name:"Settings"}));
     fireEvent.click(screen.getByRole("switch",{name:"Transposer tab"}));
     await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Apply settings"}));});
-    expect(screen.getByRole("tab",{name:"Transposer"})).toBeTruthy();
-    fireEvent.click(screen.getByRole("button",{name:"Open Transposer"}));
+    expect(screen.getByRole("tab",{name:"Settings",selected:true})).toBeTruthy();
+    expect(screen.queryByRole("button",{name:"Open Transposer"})).toBeNull();
+    fireEvent.click(screen.getByRole("tab",{name:"Transposer"}));
     fireEvent.click(screen.getByRole("button",{name:"Down: Unassigned"}));
     fireEvent.keyDown(screen.getByRole("button",{name:"Press a key…"}),{code:"ArrowDown"});
     expect(screen.getByRole("button",{name:"Down: Down Arrow"})).toBeTruthy();

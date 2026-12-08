@@ -1,0 +1,3 @@
+Source archives for the bundled FFmpeg, OpenSSL and LAME builds are available at
+https://lazymidi.vercel.app/third-party/. The build recipe and applicable license
+texts are copied into this directory when preparing the platform tools.
