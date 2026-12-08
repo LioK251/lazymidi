@@ -11,8 +11,10 @@ fn floats(path: &Path, count: usize) -> Result<Vec<f32>> {
         return Err(format!("Unexpected size for {}.", path.display()).into());
     }
     let values: Vec<_> = bytes
-        .chunks_exact(4)
-        .map(|v| f32::from_le_bytes(v.try_into().unwrap()))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|&v| f32::from_le_bytes(v))
         .collect();
     if !values.iter().all(|x| x.is_finite()) {
         return Err("Invalid Transkun feature weights.".into());
@@ -135,7 +137,7 @@ impl FrontEnd {
                             break;
                         }
                         let start = (index * chunk_frames + offset) * HOP;
-                        for (w, window) in self.windows.chunks_exact(WINDOW).enumerate() {
+                        for (w, window) in self.windows.as_chunks::<WINDOW>().0.iter().enumerate() {
                             power.fill(0.0);
                             for channel in padded {
                                 self.fft.powers(

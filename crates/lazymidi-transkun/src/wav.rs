@@ -101,8 +101,8 @@ impl Wav {
             let read = remaining.min(frames_per_read);
             self.file.read_exact(&mut bytes[..read * block])?;
             for (frame_index, frame) in bytes[..read * block].chunks_exact(block).enumerate() {
-                for (channel, sample) in dest.iter_mut().zip(frame.chunks_exact(4)) {
-                    let value = f32::from_le_bytes(sample.try_into().unwrap());
+                for (channel, sample) in dest.iter_mut().zip(frame.as_chunks::<4>().0) {
+                    let value = f32::from_le_bytes(*sample);
                     if !value.is_finite() {
                         return Err("WAV contains non-finite samples.".into());
                     }

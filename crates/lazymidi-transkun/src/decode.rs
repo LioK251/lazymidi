@@ -94,8 +94,8 @@ impl Stitcher {
         self.forced.fill(0);
         for ((iv, logits), timing) in path
             .iter()
-            .zip(velocity.chunks_exact(128))
-            .zip(offset.chunks_exact(4))
+            .zip(velocity.as_chunks::<128>().0)
+            .zip(offset.as_chunks::<4>().0)
         {
             let k = iv.track;
             let mut vel = 0;

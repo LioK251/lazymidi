@@ -78,7 +78,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/lazymidi-dmg"
           hdiutil attach "${dmg[0]}" -readonly -nobrowse -mountpoint "$RUNNER_TEMP/lazymidi-dmg"
           trap 'hdiutil detach "$RUNNER_TEMP/lazymidi-dmg"' EXIT
-          python - <<'PY'
+          python3 - <<'PY'
           import json, os, pathlib, plistlib, subprocess, sys
           app = pathlib.Path(os.environ['RUNNER_TEMP']) / 'lazymidi-dmg/lazymidi.app'
           info = plistlib.loads((app / 'Contents/Info.plist').read_bytes())

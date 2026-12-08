@@ -71,7 +71,7 @@ jobs:
           dpkg-deb -x "${deb[0]}" "$RUNNER_TEMP/lazymidi-deb"
           chmod +x "${image[0]}"
           (cd "$RUNNER_TEMP/lazymidi-appimage" && "$GITHUB_WORKSPACE/${image[0]}" --appimage-extract > /dev/null)
-          dbus-run-session -- xvfb-run -a python - <<'PY'
+          dbus-run-session -- xvfb-run -a python3 - <<'PY'
           import os, pathlib, subprocess, sys
           temp = pathlib.Path(os.environ['RUNNER_TEMP'])
           subprocess.Popen(['openbox', '--sm-disable'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
