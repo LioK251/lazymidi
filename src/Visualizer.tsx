@@ -15,45 +15,89 @@ export default function Visualizer(){
   const [settings,setSettings]=useState<Values>(defaults);const settingsRef=useRef(settings);settingsRef.current=settings;
   const frame=useRef<HTMLIFrameElement>(null);const player=useRef<PlayerWindow|null>(null);
   const appearance=useRef<HTMLDialogElement>(null);
-  const [busy,setBusy]=useState(false);const [error,setError]=useNotice();const [message,setMessage]=useNotice();const [top,setTop]=useState(false);
+  const [busy,setBusy]=useState(false);const [error,setError]=useNotice();const [message,setMessage]=useNotice();
+  const dirty=useRef<Values>({});
+  const timer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
+  const writes=useRef(Promise.resolve());
+  function saveAppearance(){
+    clearTimeout(timer.current);
+    const write=async()=>{
+      const changes={...dirty.current};
+      if(!Object.keys(changes).length)return;
+      await converterRequest("/api/settings",changes);
+      // An input can change again while the native write is in progress.
+      for(const key in changes)if(dirty.current[key]===changes[key])delete dirty.current[key];
+    };
+    writes.current=writes.current.then(write,write);
+    return writes.current;
+  }
+  function flush(){void saveAppearance().catch(e=>setError(api.errorText(e)));}
+  function edit(changes:Values){
+    settingsRef.current={...settingsRef.current,...changes};
+    setSettings(settingsRef.current);
+    Object.assign(dirty.current,changes);
+    clearTimeout(timer.current);
+    timer.current=setTimeout(flush,180);
+  }
+
   async function run<T>(action:()=>Promise<T>){setBusy(true);setError("");try{return await action();}catch(e){setError(api.errorText(e));}finally{setBusy(false);}}
   useEffect(()=>{let disposed=false,stop=()=>{},stopVisibility=()=>{},stopRevealError=()=>{};let revision=-1;
-    function accept(value:Content){if(disposed||value.revision<=revision)return;revision=value.revision;setContent(value);setSettings({...defaults,...value.settings});}
+    function accept(value:Content){
+      if(disposed||value.revision<=revision)return;
+      revision=value.revision;setContent(value);
+      const next={...defaults,...value.settings,...dirty.current};
+      next.visualizer_style=window.PianoStyles.normalize(next.visualizer_style);
+      const scenes=next.visualizer_scenes as Record<string,Values>;
+      if(scenes?.neon&&!scenes.resonance)next.visualizer_scenes={...scenes,resonance:scenes.neon};
+      settingsRef.current=next;
+      setSettings(next);
+      if(next.visualizer_on_top===true)void invoke("overlay_options",{kind:"visualizer",top:true}).catch(e=>setError(api.errorText(e)));
+    }
     void listen<Content>("visualizer-content",e=>accept(e.payload)).then(async f=>{if(disposed){f();return;}stop=f;accept(await invoke<Content>("get_visualizer"));}).catch(e=>setError(api.errorText(e)));
     void listen<boolean>("visualizer-visibility",e=>{
       if(!e.payload&&appearance.current?.open)appearance.current.close();
       frame.current?.contentWindow?.postMessage({type:"converter-visibility",visible:e.payload},location.origin);
     }).then(f=>{if(disposed)f();else stopVisibility=f;}).catch(e=>setError(api.errorText(e)));
     void listen("visualizer-video-reveal-error",()=>setError("The video was saved, but its folder could not be opened.")).then(f=>{if(disposed)f();else stopRevealError=f;}).catch(e=>setError(api.errorText(e)));
-    return()=>{disposed=true;stop();stopVisibility();stopRevealError();};
+    let stopSoundFont=()=>{};
+    void listen<string>("visualizer-soundfont-changed",e=>{if(!disposed&&typeof e.payload==="string")setSettings(s=>s.visualizer_soundfont===e.payload?s:{...s,visualizer_soundfont:e.payload});}).then(f=>{if(disposed)f();else stopSoundFont=f;}).catch(()=>{});
+    return()=>{disposed=true;stop();stopVisibility();stopRevealError();stopSoundFont();};
   },[]);
-  async function persistAppearance(value:Values){const latest=await converterRequest<Values>("/api/settings");await converterRequest("/api/settings",{...latest,...Object.fromEntries(Object.entries(value).filter(([key])=>visualizerSetting(key)))});}
   useLayoutEffect(()=>{const handler=(event:MessageEvent)=>{
     if(event.source!==frame.current?.contentWindow||event.origin!==location.origin)return;
     if(event.data?.type==="converter-visualizer-ready")void emit("visualizer-ready",{filename:event.data.filename,loaded:event.data.loaded});
     if(event.data?.type==="converter-open-appearance"&&appearance.current&&!appearance.current.open)appearance.current.showModal();
     if(event.data?.type==="converter-import-soundfont")void importSoundFont().then(value=>{frame.current?.contentWindow?.postMessage({type:"converter-import-complete",filename:value?.filename},location.origin);});
-    if(event.data?.type==="converter-settings-save"){const changed=Object.fromEntries(Object.entries(event.data.settings??{}).filter(([key])=>visualizerSetting(key)));setSettings(s=>({...s,...changed}));void persistAppearance(changed).catch(e=>setError(api.errorText(e)));}
+    if(event.data?.type==="converter-settings-save"){const changed=Object.fromEntries(Object.entries(event.data.settings??{}).filter(([key])=>visualizerSetting(key)));edit(changed);if(typeof changed.visualizer_soundfont==="string")void emit("visualizer-soundfont-changed",changed.visualizer_soundfont).catch(()=>{});flush();}
     // WebKit tail calls can give postMessage the wrong sender; keep statement bodies.
     if(event.data?.type==="converter-fetch"){const {id,path,body}=event.data;const target=event.source as Window;void converterRequest(path,body).then(value=>{target.postMessage({type:"converter-fetch-result",id,value},location.origin);}).catch(e=>{target.postMessage({type:"converter-fetch-result",id,error:api.errorText(e)},location.origin);});}
   };window.addEventListener("message",handler);
     const visibility=()=>{frame.current?.contentWindow?.postMessage({type:"converter-visibility",visible:!document.hidden},location.origin);};
-    const stop=()=>{player.current?.setVisualizerActive?.(false);player.current?.postMessage({type:"converter-visibility",visible:false},location.origin);};
+    const stop=()=>{flush();player.current?.setVisualizerActive?.(false);player.current?.postMessage({type:"converter-visibility",visible:false},location.origin);};
     document.addEventListener("visibilitychange",visibility);window.addEventListener("beforeunload",stop);
     return()=>{stop();window.removeEventListener("message",handler);document.removeEventListener("visibilitychange",visibility);window.removeEventListener("beforeunload",stop);};
   },[]);
   const sendVisualizer=()=>{frame.current?.contentWindow?.postMessage({type:"converter-visualize",filename:selected,settings:settingsRef.current,assetRoot:convertFileSrc("/","converter")},location.origin);};
   useEffect(()=>{if(player.current)sendVisualizer();},[content.revision]);
   useEffect(()=>{if(player.current)frame.current?.contentWindow?.postMessage({type:"converter-appearance",settings:Object.fromEntries(Object.entries(settings).filter(([key])=>visualizerSetting(key)))},location.origin);},[settings]);
-  function setting(key:string,value:unknown){setSettings(s=>({...s,[key]:value}));}
-  const style=String(settings.visualizer_style??"classic");const scene=(settings.visualizer_scenes as Record<string,Values>??{})[style]??{};
-  function sceneSetting(key:string,value:unknown){setSettings(s=>({...s,visualizer_scenes:{...(s.visualizer_scenes as Values??{}),[style]:{...((s.visualizer_scenes as Record<string,Values>??{})[style]??{}),[key]:value}}}));}
-  function resetBackground(){
-    setSettings(s=>{const scenes=s.visualizer_scenes as Record<string,Values>??{};
-      return {...s,visualizer_scenes:{...scenes,[style]:{keyboard:scenes[style]?.keyboard??"theme",mode:"theme"}}};});
+  function setting(key:string,value:unknown){edit({[key]:value});}
+  const style=String(settings.visualizer_style??"resonance");const scene=(settings.visualizer_scenes as Record<string,Values>??{})[style]??{};
+  function updateScene(changes:Values,reset=false){
+    const scenes=settingsRef.current.visualizer_scenes as Record<string,Values>??{};
+    setting("visualizer_scenes",{...scenes,[style]:reset?changes:{...scenes[style],...changes}});
   }
-  function chooseStyle(value:string){setting("visualizer_style",value);}
-  async function saveSettings(){await persistAppearance(settings);setMessage("Appearance saved.");}
+  function sceneSetting(key:string,value:unknown){updateScene({[key]:value});}
+  function resetBackground(){
+    updateScene({
+      keyboard:scene.keyboard??"theme",
+      ...(scene.notes!=null?{notes:scene.notes}:{}),
+      mode:"theme",
+      ...(scene.sheet!=null?{sheet:scene.sheet}:{}),
+      ...(scene.sheet_style!=null?{sheet_style:scene.sheet_style}:{}),
+    },true);
+  }
+  function chooseStyle(value:string){setting("visualizer_style",value);flush();}
+  async function saveSettings(){await saveAppearance();setMessage("Appearance saved.");}
   const importSoundFont=()=>run(()=>dialog<{filename:string}|null>("converter_pick",{kind:"soundfont",device:null}));
   const title=displayName(selected.replace(/\.(mid|midi)$/i,"")).trim();
   return <div className="aux-window"><TitleBar label={title?`Visualizer · ${title}`:"Visualizer"} onError={setError}/><div className="visualizer-window">
@@ -63,23 +107,45 @@ export default function Visualizer(){
           if(player.current)player.current.loadVideoExporter=()=>import("./visualizer-export");
           sendVisualizer();player.current?.postMessage({type:"converter-visibility",visible:!document.hidden},location.origin);
         }}/>}
-        <dialog className="visualizer-appearance" aria-labelledby="visualizer-appearance-title" ref={appearance} onClose={()=>frame.current?.contentWindow?.postMessage({type:"converter-appearance-closed"},location.origin)}>
+        <dialog className="visualizer-appearance" aria-labelledby="visualizer-appearance-title" ref={appearance} onClose={()=>{flush();frame.current?.contentWindow?.postMessage({type:"converter-appearance-closed"},location.origin);}}>
           <div className="section-heading"><h2 id="visualizer-appearance-title">Appearance</h2><button onClick={()=>appearance.current?.close()}>Done</button></div>
-          <h2>Piano style</h2><StylePreviews value={style} onChange={chooseStyle}/>
-          <div className="converter-options">
-            <label className="field">Keys<select value={window.PianoStyles.normalizeKeyboard(scene.keyboard)} onChange={e=>sceneSetting("keyboard",e.target.value)}>{Object.entries(window.PianoStyles.keyboardStyles).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
-            <label className="toggle"><input type="checkbox" checked={top} onChange={e=>{const value=e.target.checked;void invoke("overlay_options",{kind:"visualizer",top:value}).then(()=>setTop(value)).catch(e=>setError(api.errorText(e)));}}/>Stay on top</label>
+          <h2>Theme</h2><StylePreviews value={style} onChange={chooseStyle}/>
+          <div className="converter-options appearance-quick-row">
+            <label className="field">Key style<select value={window.PianoStyles.normalizeKeyboard(scene.keyboard)} onChange={e=>sceneSetting("keyboard",e.target.value)}>{Object.entries(window.PianoStyles.keyboardStyles).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
+            <label className="field">Note style<select value={window.PianoStyles.normalizeNoteStyle(scene.notes)} onChange={e=>sceneSetting("notes",e.target.value)}>{Object.entries(window.PianoStyles.noteStyles).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
+            <label className="toggle"><input type="checkbox" checked={settings.visualizer_on_top===true} onChange={e=>{const value=e.target.checked;void invoke("overlay_options",{kind:"visualizer",top:value}).then(()=>setting("visualizer_on_top",value)).catch(e=>setError(api.errorText(e)));}}/>Stay on top</label>
           </div>
-          <div className="button-row"><button className="primary" disabled={busy} onClick={()=>void run(saveSettings)}>Save appearance</button><button disabled={!selected||busy} onClick={sendVisualizer}>Reload visualization</button>
-<button disabled={busy} onClick={()=>void run(async()=>{const value=await dialog<{url?:string;type?:string}|null>("converter_pick",{kind:"background",device:null});if(value?.url)setSettings(s=>({...s,visualizer_scenes:{...(s.visualizer_scenes as Values??{}),[style]:{...((s.visualizer_scenes as Record<string,Values>??{})[style]??{}),mode:value.type??"image",media_type:value.type??"image",media_url:value.url}}}));})}>Add background</button><button disabled={busy||!scene.media_url} onClick={resetBackground}>Reset background</button></div><details><summary>Appearance and rendering</summary><div className="converter-options">
-          {['hand_left_color','hand_right_color'].map(key=><label className="field" key={key}>{key.replaceAll('_',' ')}<input type="color" value={String(settings[key])} onChange={e=>setting(key,e.target.value)}/></label>)}<label className="field">Falling speed<input type="number" min="50" max="800" value={Number(settings.visualizer_speed)} onChange={e=>setting("visualizer_speed",+e.target.value)}/></label>
-          {['visualizer_labels','visualizer_particles'].map(key=><label className="toggle" key={key}><input type="checkbox" checked={!!settings[key]} onChange={e=>setting(key,e.target.checked)}/>{key.replaceAll('_',' ')}</label>)}
-          <label className="field">Background<select value={String(scene.mode??"theme")} onChange={e=>sceneSetting("mode",e.target.value)}>{["theme","solid","spotlight","image","video"].map(v=><option key={v}>{v}</option>)}</select></label>
-          <label className="field">Background color<input type="color" value={String(scene.color??"#172033")} onChange={e=>sceneSetting("color",e.target.value)}/></label>
-          <label className="field">Effect<select value={String(scene.effect??"none")} onChange={e=>sceneSetting("effect",e.target.value)}>{["none","stars","waves","grid"].map(v=><option key={v}>{v}</option>)}</select></label>
-          {([['dim','Background dim',80],['strength','Effect strength',100]] as const).map(([key,label,max])=><label className="field" key={key}>{label}<input type="range" min="0" max={max} value={Number(scene[key]??25)} onChange={e=>sceneSetting(key,+e.target.value)}/></label>)}
-          <label className="field">Note colors<select value={String(settings.hand_color_mode)} onChange={e=>setting("hand_color_mode",e.target.value)}><option value="hands">Left / right hand</option><option value="tracks">Tracks</option></select></label>
-        </div></details></dialog>
+          <div className="button-row">
+            <button className="primary" disabled={busy} onClick={()=>void run(saveSettings)}>Save appearance</button>
+            <button disabled={!selected||busy} onClick={sendVisualizer}>Reload visualizer</button>
+            <button disabled={busy} onClick={()=>void run(async()=>{const value=await dialog<{url?:string;type?:string}|null>("converter_pick",{kind:"background",device:null});if(value?.url)updateScene({mode:value.type??"image",media_type:value.type??"image",media_url:value.url});})}>Choose background…</button>
+            <button disabled={busy||!scene.media_url} onClick={resetBackground}>Reset background</button>
+          </div>
+          <details className="appearance-group"><summary>Notes &amp; Colors</summary><div className="converter-options">
+            <label className="field">Note coloring<select value={String(settings.hand_color_mode)} onChange={e=>setting("hand_color_mode",e.target.value)}><option value="hands">Left / right hand</option><option value="tracks">By track</option></select></label>
+            <label className="field">Falling speed<input type="number" min="50" max="800" value={String(settings.visualizer_speed)} onChange={e=>{const speed=e.target.valueAsNumber;if(e.target.validity.valid)setting("visualizer_speed",speed);else setSettings(s=>({...s,visualizer_speed:e.target.value}));}} onBlur={e=>{if(!e.target.validity.valid)setting("visualizer_speed",Math.min(800,Math.max(50,+e.target.value)));}} required/></label>
+            <label className="field">Left hand color<input type="color" value={String(settings.hand_left_color)} onChange={e=>setting("hand_left_color",e.target.value)}/></label>
+            <label className="field">Right hand color<input type="color" value={String(settings.hand_right_color)} onChange={e=>setting("hand_right_color",e.target.value)}/></label>
+            <label className="toggle"><input type="checkbox" checked={!!settings.visualizer_labels} onChange={e=>setting("visualizer_labels",e.target.checked)}/>Show key labels</label>
+            <label className="toggle"><input type="checkbox" checked={!!settings.visualizer_particles} onChange={e=>setting("visualizer_particles",e.target.checked)}/>Particle effects</label>
+          </div></details>
+          <details className="appearance-group"><summary>Background &amp; Sheet Music</summary><div className="converter-options">
+            <label className="toggle"><input type="checkbox" checked={scene.sheet==null?style==="symphony":scene.sheet===true} onChange={e=>sceneSetting("sheet",e.target.checked)}/>Sheet music in background</label>
+            <label className="field">Sheet music style<select disabled={!(scene.sheet==null?style==="symphony":scene.sheet===true)} value={window.PianoStyles.normalizeSheetStyle(scene.sheet_style)} onChange={e=>sceneSetting("sheet_style",e.target.value)}>{Object.entries(window.PianoStyles.sheetStyles).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
+            <label className="field">Background type<select value={String(scene.mode??"theme")} onChange={e=>sceneSetting("mode",e.target.value)}>
+              <option value="theme">Match theme</option><option value="solid">Solid color</option><option value="spotlight">Spotlight</option><option value="image">Image</option><option value="video">Video</option>
+            </select></label>
+            <label className="field">Background color<input type="color" value={String(scene.color??"#172033")} onChange={e=>sceneSetting("color",e.target.value)}/></label>
+            <label className="field">Ambient effect<select value={String(scene.effect??"none")} onChange={e=>sceneSetting("effect",e.target.value)}>
+              <option value="none">None</option><option value="stars">Floating stars</option><option value="waves">Sound waves</option><option value="grid">Moving grid</option>
+            </select></label>
+            <label className="field">Background dim<input type="range" min="0" max="80" value={Number(scene.dim??25)} onChange={e=>sceneSetting("dim",+e.target.value)}/></label>
+            <label className="field">Effect strength<input type="range" min="0" max="100" value={Number(scene.strength??25)} onChange={e=>sceneSetting("strength",+e.target.value)}/></label>
+          </div></details>
+          <details className="appearance-group"><summary>Export</summary><div className="converter-options">
+            <label className="field">Video export format<select value={String(settings.visualizer_video_format??"mp4")} onChange={e=>setting("visualizer_video_format",e.target.value)}><option value="mp4">MP4</option><option value="webm">WebM</option></select></label>
+          </div></details>
+        </dialog>
         </section>
 {(error||message)&&<p role={error?"alert":"status"}>{error||message}</p>}</div></div>;
 }

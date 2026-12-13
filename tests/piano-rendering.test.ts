@@ -11,6 +11,7 @@ function player(score=false){
   document.getElementById("piano-visualizer-modal")!.classList.remove("hidden");
   const stack:number[]=[];
   const ctx:any=new Proxy({globalAlpha:1,save(){stack.push(this.globalAlpha);},restore(){this.globalAlpha=stack.pop()??1;},createLinearGradient:()=>({addColorStop(){}}),createRadialGradient:()=>({addColorStop(){}})}, {get(target:any,key){return key in target?target[key]:(target[key]=vi.fn());}});
+  ctx.createImageData=vi.fn((w:number,h:number)=>({data:new Uint8ClampedArray(w*h*4)}));
   dom.window.HTMLCanvasElement.prototype.getContext=()=>ctx;
   document.querySelector(".pv-stage")!.getBoundingClientRect=()=>({width:1040,height:500} as DOMRect);
   let clock=1000;
@@ -138,4 +139,192 @@ it('expires player notices without clearing a replacement or re-emitting failed 
     p.status('Rendering in real time.',true);vi.advanceTimersByTime(20000);
     expect(p.document.getElementById('pv-tools-status')!.textContent).toBe('Rendering in real time.');
   }finally{p.close();vi.useRealTimers();}
+});
+it.each(["symphony","supernova","resonance"])("samples %s strikes, key depth and pedal light from song time",style=>{
+  const p=player();try{
+    const light=vi.spyOn(p.artwork,"keyLight"),strike=vi.spyOn(p.artwork,"strike");
+    p.settings.visualizer_style=style;
+    p.dom.window.dispatchEvent(new p.dom.window.CustomEvent("piano-style-change",{detail:style}));
+    p.settings.visualizer_particles=true;
+    p.setup(notes,0.125,true);
+    p.render();
+    const key=light.mock.calls[0].slice(1),hit=strike.mock.calls[0].slice(1);
+    expect(hit[6]).toBe(0.125);
+    expect(hit.at(-1)).toBe(true);
+    p.advance();p.render();
+    expect(light.mock.calls[2].slice(1)).toEqual(key);
+    p.note.mockClear();light.mockClear();strike.mockClear();
+    p.render({time:2.5,settings:p.settings,style});
+    expect(p.note).not.toHaveBeenCalled();
+    expect(light.mock.calls[0][6].alpha).toBeGreaterThan(0);
+    expect(light.mock.calls[0][6].depth).toBe(0);
+    expect(strike).not.toHaveBeenCalled();
+    p.render({time:0.125,settings:p.settings,style});
+    expect(light.mock.calls[2].slice(1)).toEqual(key);
+    expect(strike.mock.calls[0].slice(1)).toEqual(hit);
+    p.settings.visualizer_particles=false;
+    p.render();
+    expect(strike.mock.calls.at(-1)?.at(-1)).toBe(false);
+    p.reduced.matches=true;strike.mockClear();light.mockClear();p.render();
+    expect(strike).not.toHaveBeenCalled();
+    expect(light.mock.calls[0][6].depth).toBe(0);
+    expect(light.mock.calls[0][6].alpha).toBe(1);
+  }finally{p.close();}
+});
+
+it("keeps Classic geometry in Resonance and scales sparks with velocity",()=>{
+  const p=player();try{
+    const {classic,resonance}=p.artwork.styles;
+    expect(p.artwork.normalize("neon")).toBe("resonance");
+    expect(p.artwork.styles.neon).toBeUndefined();
+    expect(resonance.white).toEqual(classic.white);
+    expect(resonance.black).toEqual(classic.black);
+    p.setup(notes,0.12);p.render();
+    p.ctx.roundRect.mockClear();
+    p.render({time:0.12,settings:p.settings,style:"classic"});
+    const bars=p.ctx.roundRect.mock.calls.slice();
+    p.ctx.roundRect.mockClear();
+    p.render({time:0.12,settings:p.settings,style:"resonance"});
+    expect(p.ctx.roundRect.mock.calls).toEqual(bars);
+    const sparks=(velocity:number,enabled=true)=>{
+      p.ctx.ellipse.mockClear();
+      p.artwork.strike(p.ctx,"resonance",40,310,20,[25,140,210],velocity,0.16,72,1,enabled);
+      return p.ctx.ellipse.mock.calls.length;
+    };
+    expect(sparks(1)).toBeGreaterThan(sparks(0.2));
+    expect(sparks(1,false)).toBe(0);
+  }finally{p.close();}
+});
+
+it("uses the selected hand tint for the glass body and its lower edge",()=>{
+  const p=player();try{
+    p.settings.hand_left_color="#fa6012";
+    p.setup(notes,0.2);p.render();p.note.mockClear();
+    p.render({time:0.2,settings:p.settings,style:"resonance"});
+    const color=p.note.mock.calls[0][6];
+    expect(color).toEqual([250,96,18]);
+    const stops=vi.fn();
+    p.ctx.createLinearGradient=vi.fn(()=>({addColorStop:stops}));
+    p.artwork.note(p.ctx,"resonance",10,40,15,12,color,0.7,false);
+    expect(stops).toHaveBeenCalledWith(0.63,"rgba(250,96,18,0.32)");
+    expect(stops).toHaveBeenLastCalledWith(1,"rgba(250,96,18,0.8)");
+  }finally{p.close();}
+});
+
+it("groups chords once, draws the score behind any style, and lets Symphony opt out",()=>{
+  const p=player();try{
+    const staff=vi.spyOn(p.artwork,"staff"),layout=vi.spyOn(p.artwork,"arrangeStaff");
+    p.setup([...notes,{...notes[0],id:"third",midi:52}],0.2);p.render();
+    const frame={time:0.2,settings:p.settings,style:"classic"};
+    p.render(frame);expect(staff).not.toHaveBeenCalled();
+    p.settings.visualizer_scenes.classic={sheet:true,mode:"solid",color:"#010203"};
+    p.render(frame);p.render({...frame,time:0.4});
+    expect(layout).toHaveBeenCalledTimes(1);
+    expect(staff.mock.lastCall![4][1][0].heads).toHaveLength(2);
+    expect(staff.mock.lastCall![7]).toBe(true);
+    expect(staff.mock.lastCall![8]).toBe("classic");
+    p.settings.visualizer_scenes.classic={sheet:true,sheet_style:"sketch",mode:"solid",color:"#010203"};
+    p.render(frame);
+    expect(staff.mock.lastCall![8]).toBe("sketch");
+    staff.mockClear();p.render({...frame,style:"symphony"});
+    expect(staff.mock.lastCall![7]).toBe(false);
+    p.settings.visualizer_scenes.symphony={sheet:false};
+    staff.mockClear();p.render({...frame,style:"symphony"});expect(staff).not.toHaveBeenCalled();
+  }finally{p.close();}
+});
+
+it("raises the Resonance ribbons over the struck key even with particles disabled",()=>{
+  const p=player();try{
+    const ribbon=(velocity:number)=>{
+      p.ctx.lineTo.mockClear();
+      const strike={kl:{x:490,width:20},age:0.18,note:{velocity}};
+      p.artwork.atmosphere(p.ctx,1000,400,1,0.3,0.1,false,[strike],p.artwork.styles.resonance.colors);
+      const yAt=(x:number)=>p.ctx.lineTo.mock.calls.find(([u]:number[])=>u===x)[1];
+      return {center:yAt(500),edge:yAt(0)};
+    };
+    const soft=ribbon(0.2),loud=ribbon(0.95);
+    expect(soft.center-loud.center).toBeGreaterThan(50);
+    expect(soft.edge-loud.edge).toBeLessThan(soft.center-loud.center);
+  }finally{p.close();}
+});
+
+it("blends the selected hand colors across Resonance ribbons above a warm backdrop",()=>{
+  const p=player();try{
+    p.settings.hand_left_color="#75db85";
+    p.settings.hand_right_color="#ffc45a";
+    p.setup(notes,0.2);p.render();
+    const tint=vi.fn(),warmth=vi.fn();
+    p.ctx.createLinearGradient=()=>({addColorStop:tint});
+    p.ctx.createRadialGradient=()=>({addColorStop:warmth});
+    p.render({time:0.2,settings:p.settings,style:"resonance"});
+    expect(tint).toHaveBeenCalledWith(0,"rgba(117,219,133,1)");
+    expect(tint).toHaveBeenCalledWith(1,"rgba(255,196,90,1)");
+    expect(warmth).toHaveBeenCalledWith(0,expect.stringMatching(/^rgba\(255,152,91,0\./));
+  }finally{p.close();}
+});
+
+it("smooths Resonance light by velocity and honors reduced motion and custom scenes",()=>{
+  const p=player();try{
+    const atmosphere=vi.spyOn(p.artwork,"atmosphere");
+    const frame={time:0.21,settings:p.settings,style:"resonance"};
+    p.setup(notes,frame.time);p.render();
+    const energyAt=(time:number)=>{
+      p.render({...frame,time});
+      return atmosphere.mock.lastCall![4] as number;
+    };
+    const peak=energyAt(frame.time);
+    expect(atmosphere.mock.lastCall!.slice(3,7)).toEqual([frame.time,peak,expect.any(Number),false]);
+    expect(energyAt(0)).toBe(0);
+    expect(energyAt(0.03)).toBeLessThan(peak);
+    expect(energyAt(2.2)).toBeLessThan(peak);
+    expect(energyAt(2.2)).toBeGreaterThan(energyAt(3));
+    p.advance();expect(energyAt(frame.time)).toBe(peak);
+    p.setup(notes.map(note=>({...note,velocity:0.2})),frame.time);
+    expect(energyAt(frame.time)).toBeLessThan(peak/4);
+    p.reduced.matches=true;p.render(frame);
+    expect(atmosphere.mock.lastCall!.slice(3,6)).toEqual([0,0,0]);
+    p.settings.visualizer_scenes.resonance={mode:"solid"};
+    atmosphere.mockClear();p.render(frame);
+    expect(atmosphere).not.toHaveBeenCalled();
+  }finally{p.close();}
+});
+
+it("lets audible chords swell the corona, excludes muted bass, and respects a custom background",()=>{
+  const p=player();try{
+    const eclipse=vi.spyOn(p.artwork,"eclipse").mockImplementation(()=>{});
+    const frame={time:0.18,settings:p.settings,style:"supernova"};
+    p.setup(notes,frame.time);p.render();p.render(frame);
+    const chord=eclipse.mock.lastCall!;
+    expect(chord[5]).toBeGreaterThan(0);
+    expect(chord[6].strength).toBeGreaterThan(0);
+    p.document.getElementById("pv-toggle-left")!.click();
+    p.render(frame);
+    expect(eclipse.mock.lastCall![4]).toBeLessThan(chord[4]);
+    expect(eclipse.mock.lastCall![6]).toBeNull();
+    p.document.getElementById("pv-toggle-right")!.click();
+    p.render(frame);
+    expect(eclipse.mock.lastCall!.slice(4)).toEqual([0,0,null]);
+    p.settings.visualizer_scenes.supernova={mode:"solid",keyboard:"ivory"};
+    eclipse.mockClear();p.key.mockClear();p.render(frame);
+    expect(eclipse).not.toHaveBeenCalled();
+    expect(p.key.mock.calls[0][1]).toBe("ivory");
+  }finally{p.close();}
+});
+
+it('renders every piano style including symphony and supernova with particles enabled without throwing and draws keyboard keys',()=>{
+  for(const style of ['classic','sketch','watercolor','symphony','resonance','supernova']){
+    const p=player();
+    try{
+      p.settings.visualizer_style=style;
+      p.settings.visualizer_particles=true;
+      p.setup(notes,0.5);
+      p.render();
+      p.key.mockClear();
+      p.render({time:0.5,settings:p.settings,style});
+      p.advance();
+      p.render({time:0.65,settings:p.settings,style});
+      if (style==="supernova") expect(p.ctx.createImageData).toHaveBeenCalledOnce();
+      expect(p.key, `style=${style} fillRect=${p.ctx.fillRect.mock.calls.length}`).toHaveBeenCalled();
+    }finally{p.close();}
+  }
 });

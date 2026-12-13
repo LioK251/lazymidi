@@ -28,16 +28,21 @@ it("keeps the player across songs and opens appearance from the toolbar",async()
   fireEvent.load(initial);
   const appearance=openAppearance(initial as HTMLIFrameElement);
   expect((screen.getByLabelText("Stay on top") as HTMLInputElement).checked).toBe(false);
-  expect(screen.getByLabelText("Stay on top").parentElement?.parentElement).toBe(screen.getByLabelText("Keys").parentElement?.parentElement);
+  expect(screen.getByLabelText("Stay on top").parentElement?.parentElement).toBe(screen.getByLabelText("Key style").parentElement?.parentElement);
+  expect(screen.getByLabelText("Note style").parentElement?.parentElement).toBe(screen.getByLabelText("Key style").parentElement?.parentElement);
   expect(screen.getByLabelText("Stay on top").closest("dialog")).toBe(appearance);
   expect(initial.compareDocumentPosition(screen.getByLabelText("Stay on top"))&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   await act(async()=>{fireEvent.click(screen.getByLabelText("Stay on top"));});
   expect(invoke).toHaveBeenCalledWith("overlay_options",{kind:"visualizer",top:true});
-  expect(within(screen.getByRole("group",{name:"Piano style previews"})).getAllByRole("button")).toHaveLength(6);
+  const previews=within(screen.getByRole("group",{name:"Piano style previews"})).getAllByRole("button");
+  expect(previews).toHaveLength(6);
+  expect(previews.slice(-3).map(button=>button.getAttribute("aria-label"))).toEqual([
+    "Symphony style preview","Resonance style preview","Supernova style preview"
+  ]);
   await act(async()=>{receive({payload:{revision:2,midi_filename:"second.mid",settings:{}}});});
   expect(screen.getByTitle("Piano visualizer")).toBe(initial);
   expect(post).toHaveBeenCalledWith(expect.objectContaining({type:"converter-visualize",filename:"second.mid"}),location.origin);
-  fireEvent.click(screen.getByRole("button",{name:"Reload visualization"}));
+  fireEvent.click(screen.getByRole("button",{name:"Reload visualizer"}));
   expect(screen.getByTitle("Piano visualizer")).toBe(initial);
   fireEvent.click(screen.getByRole("button",{name:"Done"}));
   expect(appearance.open).toBe(false);
@@ -55,10 +60,74 @@ it("imports SF2 into the player and saves appearance without overwriting sheet p
   expect(invoke).toHaveBeenCalledWith("converter_pick",{kind:"soundfont",device:null});
   expect(post).toHaveBeenCalledWith({type:"converter-import-complete",filename:"piano.sf2"},location.origin);
   openAppearance(frame);
-  fireEvent.click(screen.getByRole("button",{name:"Neon style preview"}));
+  expect(screen.queryByRole("button",{name:"Neon style preview"})).toBeNull();
+  fireEvent.click(screen.getByRole("button",{name:"Resonance style preview"}));
   await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Save appearance"}));});
-  expect(invoke).toHaveBeenCalledWith("converter_request",expect.objectContaining({path:"/api/settings",body:expect.objectContaining({transpose_mode:"manual",manual_transpose_points:[{chord:0,value:-4}],visualizer_style:"neon"})}));
+  expect(invoke).toHaveBeenCalledWith("converter_request",expect.objectContaining({path:"/api/settings",body:{visualizer_style:"resonance"}}));
   expect(invoke).not.toHaveBeenCalledWith("app_command",expect.anything());
+});
+it("saves both hands and style-specific sheets on Done and restores them on restart",async()=>{
+  let saved:Record<string,unknown>={quantize:45};
+  vi.mocked(invoke).mockImplementation(async(command,args)=>{
+    if(command==="get_visualizer")return {revision:1,midi_filename:"song.mid",settings:{...saved}};
+    if(command==="converter_request"){
+      const changes=(args as {body:Record<string,unknown>}).body;
+      expect(changes).not.toHaveProperty("quantize");
+      saved={...saved,...changes};
+    }
+    return {};
+  });
+  const start=async()=>{
+    const view=render(<Visualizer/>);await act(async()=>{});
+    openAppearance(screen.getByTitle("Piano visualizer") as HTMLIFrameElement);
+    fireEvent.click(screen.getByText("Notes & Colors"));
+    fireEvent.click(screen.getByText("Background & Sheet Music"));
+    fireEvent.click(screen.getByText("Export"));
+    return view;
+  };
+  const first=await start();
+  const sheet=()=>screen.getByLabelText("Sheet music in background") as HTMLInputElement;
+  const sheetStyle=()=>screen.getByLabelText("Sheet music style") as HTMLSelectElement;
+  const change=(label:string,value:string)=>fireEvent.change(screen.getByLabelText(label),{target:{value}});
+  expect(screen.getByRole("button",{name:"Resonance style preview"}).getAttribute("aria-pressed")).toBe("true");
+  expect(sheet().checked).toBe(false);
+  expect(sheetStyle().disabled).toBe(true);
+  expect((screen.getByLabelText("Video export format") as HTMLSelectElement).value).toBe("mp4");
+  change("Left hand color","#aaff66");change("Right hand color","#5555ff");
+  change("Falling speed","320");change("Video export format","webm");
+  change("Note style","sketch");
+  fireEvent.click(sheet());
+  expect(sheetStyle().disabled).toBe(false);
+  change("Sheet music style","sketch");
+  fireEvent.click(screen.getByLabelText("Particle effects"));
+  await act(async()=>{fireEvent.click(screen.getByLabelText("Stay on top"));});
+  fireEvent.click(screen.getByRole("button",{name:"Symphony style preview"}));
+  expect(sheet().checked).toBe(true);fireEvent.click(sheet());
+  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Done"}));});
+  expect(saved).toMatchObject({quantize:45,visualizer_style:"symphony",visualizer_video_format:"webm",visualizer_speed:320,
+    hand_left_color:"#aaff66",hand_right_color:"#5555ff",visualizer_on_top:true,visualizer_particles:false,
+    visualizer_scenes:{symphony:{sheet:false},resonance:{notes:"sketch",sheet:true,sheet_style:"sketch"}}});
+  first.unmount();vi.mocked(invoke).mockClear();await start();
+  expect(sheet().checked).toBe(false);
+  expect((screen.getByLabelText("Left hand color") as HTMLInputElement).value).toBe("#aaff66");
+  expect((screen.getByLabelText("Right hand color") as HTMLInputElement).value).toBe("#5555ff");
+  expect(invoke).toHaveBeenCalledWith("overlay_options",{kind:"visualizer",top:true});
+  fireEvent.click(screen.getByRole("button",{name:"Resonance style preview"}));
+  expect(sheet().checked).toBe(true);
+  expect(sheetStyle().value).toBe("sketch");
+  expect((screen.getByLabelText("Note style") as HTMLSelectElement).value).toBe("sketch");
+});
+it("opens a saved Neon scene in Resonance without losing the keyboard override",async()=>{
+  await act(async()=>{render(<Visualizer/>);});
+  await act(async()=>{receive({payload:{revision:2,midi_filename:"first.mid",settings:{
+    visualizer_style:"neon",visualizer_scenes:{neon:{keyboard:"ivory"}}
+  }}});});
+  openAppearance(screen.getByTitle("Piano visualizer") as HTMLIFrameElement);
+  expect(screen.getByRole("button",{name:"Resonance style preview"}).getAttribute("aria-pressed")).toBe("true");
+  expect((screen.getByRole("combobox",{name:"Key style"}) as HTMLSelectElement).value).toBe("ivory");
+  expect(Array.from((screen.getByRole("combobox",{name:"Key style"}) as HTMLSelectElement).options).map(o=>o.value)).toEqual([
+    "theme","classic","ivory","sketch","watercolor","symphony","supernova","neon"
+  ]);
 });
 it("keeps the player when the native window hides and reopens, and stops it on app unload",async()=>{
   const view=render(<Visualizer/>);await act(async()=>{});
@@ -82,34 +151,35 @@ it("keeps appearance closed until requested and previews keys and backgrounds wi
   const post=vi.spyOn(frame.contentWindow!,"postMessage");fireEvent.load(frame);post.mockClear();
   expect(document.querySelector("dialog")?.open).toBe(false);
   const appearance=openAppearance(frame);
-  expect(screen.getByLabelText("Keys").closest("dialog")).toBe(appearance);
-  expect(screen.getByRole("button",{name:"Reload visualization"}).closest("dialog")).toBe(appearance);
+  expect(screen.getByLabelText("Key style").closest("dialog")).toBe(appearance);
+  expect(screen.getByRole("button",{name:"Reload visualizer"}).closest("dialog")).toBe(appearance);
   expect(screen.queryByRole("button",{name:"Import .sf2"})).toBeNull();
   expect(screen.queryByLabelText("Show hands")).toBeNull();
-  fireEvent.change(screen.getByLabelText("Keys"),{target:{value:"sketch"}});
-  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Add background"}));});
-  expect(post).toHaveBeenLastCalledWith(expect.objectContaining({type:"converter-appearance",settings:expect.objectContaining({visualizer_scenes:{classic:expect.objectContaining({keyboard:"sketch",media_url:media,mode:"image"})}})}),location.origin);
+  fireEvent.change(screen.getByLabelText("Key style"),{target:{value:"sketch"}});
+  fireEvent.change(screen.getByLabelText("Note style"),{target:{value:"supernova"}});
+  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Choose background…"}));});
+  expect(post).toHaveBeenLastCalledWith(expect.objectContaining({type:"converter-appearance",settings:expect.objectContaining({visualizer_scenes:{classic:expect.objectContaining({keyboard:"sketch",notes:"supernova",media_url:media,mode:"image"})}})}),location.origin);
   expect(post.mock.calls.some(([value])=>value.type==="converter-visualize")).toBe(false);
   await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Save appearance"}));});
-  expect(invoke).toHaveBeenCalledWith("converter_request",expect.objectContaining({path:"/api/settings",body:expect.objectContaining({transpose_mode:"manual",visualizer_scenes:{classic:expect.objectContaining({media_url:media})}})}));
+  expect(invoke).toHaveBeenCalledWith("converter_request",expect.objectContaining({path:"/api/settings",body:{visualizer_scenes:{classic:expect.objectContaining({media_url:media})}}}));
   vi.mocked(invoke).mockClear();
   await act(async()=>{window.dispatchEvent(new MessageEvent("message",{source:frame.contentWindow,origin:"https://evil.example",data:{type:"converter-import-soundfont"}}));});
   expect(invoke).not.toHaveBeenCalled();
 });
-it('resets only the current background, previews immediately, and saves explicitly',async()=>{
+it('resets only the current background and allows an immediate save',async()=>{
   await act(async()=>{render(<Visualizer/>);});
   const frame=screen.getByTitle('Piano visualizer') as HTMLIFrameElement;
   const post=vi.spyOn(frame.contentWindow!,'postMessage');fireEvent.load(frame);
   openAppearance(frame);
   await act(async()=>{receive({payload:{revision:2,midi_filename:'song.mid',settings:{visualizer_style:'sketch',visualizer_hands:true,
-    visualizer_scenes:{sketch:{keyboard:'sketch',mode:'image',media_type:'image',media_url:'/visualizer-backgrounds/'+'a'.repeat(32)+'.png',dim:50,effect:'stars'},classic:{mode:'solid'}}}}});});
+    visualizer_scenes:{sketch:{keyboard:'sketch',notes:'watercolor',sheet:true,sheet_style:'sketch',mode:'image',media_type:'image',media_url:'/visualizer-backgrounds/'+'a'.repeat(32)+'.png',dim:50,effect:'stars'},classic:{mode:'solid'}}}}});});
   expect(screen.queryByLabelText('Show hands')).toBeNull();
   vi.mocked(invoke).mockClear();post.mockClear();
   fireEvent.click(screen.getByRole('button',{name:'Reset background'}));
   expect(post).toHaveBeenLastCalledWith(expect.objectContaining({type:'converter-appearance',settings:expect.objectContaining({
-    visualizer_scenes:{sketch:{keyboard:'sketch',mode:'theme'},classic:{mode:'solid'}}})}),location.origin);
+    visualizer_scenes:{sketch:{keyboard:'sketch',notes:'watercolor',sheet:true,sheet_style:'sketch',mode:'theme'},classic:{mode:'solid'}}})}),location.origin);
   expect((screen.getByRole('button',{name:'Reset background'}) as HTMLButtonElement).disabled).toBe(true);
   expect(invoke).not.toHaveBeenCalled();
   await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'Save appearance'}));});
-  expect(invoke).toHaveBeenCalledWith('converter_request',expect.objectContaining({body:expect.objectContaining({visualizer_scenes:{sketch:{keyboard:'sketch',mode:'theme'},classic:{mode:'solid'}}})}));
+  expect(invoke).toHaveBeenCalledWith('converter_request',expect.objectContaining({body:expect.objectContaining({visualizer_scenes:{sketch:{keyboard:'sketch',notes:'watercolor',sheet:true,sheet_style:'sketch',mode:'theme'},classic:{mode:'solid'}}})}));
 });

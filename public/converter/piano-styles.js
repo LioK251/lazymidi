@@ -2,34 +2,21 @@
 (function () {
   'use strict';
 
+  const classic = {
+    name: 'Classic', description: 'Polished keys & colorful light',
+    background: ['#131a2e', '#0a0e17', '#05070d'], accent: '#a855f7',
+    colors: [[168,85,247], [59,130,246], [16,185,129], [245,158,11], [239,68,68], [236,72,153], [34,211,238], [132,204,22]],
+    white: ['#ffffff', '#e8e8ea', '#cfcfd4'], black: ['#3a3a3e', '#1a1a1a', '#0c0c0e'],
+    grid: 'rgba(130,150,190,0.13)', border: '#b0b0b0', label: '#666674', particles: true,
+  };
   const styles = {
-    classic: {
-      name: 'Classic', description: 'Polished keys & colorful light',
-      background: ['#131a2e', '#0a0e17', '#05070d'], accent: '#a855f7',
-      colors: [[168,85,247], [59,130,246], [16,185,129], [245,158,11], [239,68,68], [236,72,153], [34,211,238], [132,204,22]],
-      white: ['#ffffff', '#e8e8ea', '#cfcfd4'], black: ['#3a3a3e', '#1a1a1a', '#0c0c0e'],
-      grid: 'rgba(130,150,190,0.13)', border: '#b0b0b0', label: '#666674', particles: true,
-    },
-    crayon: {
-      name: 'Crayon', description: 'Living strokes & warm paper',
-      background: ['#f6eedb', '#f0e5cb', '#e8d9b9'], accent: '#b95748',
-      colors: [[192,77,66], [66,121,163], [94,142,95], [200,147,43], [140,99,161], [195,105,131], [58,143,143], [167,131,72]],
-      white: ['#fff9e9', '#f6ebd2', '#e4d4b4'], black: ['#64574b', '#443c35', '#342d28'],
-      grid: 'rgba(119,93,63,0.15)', border: '#bbae92', label: '#796a53', paper: true,
-    },
+    classic,
     sketch: {
       name: 'Sketchbook', description: 'Animated pen lines on paper',
       background: ['#f9f7ed', '#f3f0e4', '#e9e5d6'], accent: '#424858',
       colors: [[51,81,117], [145,77,83], [61,112,91], [158,117,50], [113,85,136], [61,126,135], [136,82,61], [88,103,57]],
       white: ['#ffffff', '#f6f4e9', '#e8e5d8'], black: ['#5a6071', '#3b4050', '#252b36'],
       grid: 'rgba(70,76,90,0.13)', border: '#b9b6a9', label: '#666a75', paper: true,
-    },
-    neon: {
-      name: 'Neon', description: 'Electric outlines after dark',
-      background: ['#160d2b', '#080d20', '#040814'], accent: '#49e8ed',
-      colors: [[60,235,245], [247,86,201], [158,116,255], [248,213,95], [91,245,168], [255,121,96], [100,160,255], [211,125,255]],
-      white: ['#24344a', '#17263b', '#101c2c'], black: ['#162139', '#090f21', '#050817'],
-      grid: 'rgba(90,193,230,0.12)', border: '#35435e', label: '#9caec5', particles: true,
     },
     watercolor: {
       name: 'Watercolor', description: 'Soft washes & flowing color',
@@ -38,20 +25,63 @@
       white: ['#fbfcf8', '#edf2ed', '#d7e2dc'], black: ['#637674', '#415654', '#314341'],
       grid: 'rgba(90,119,121,0.12)', border: '#b2c4bf', label: '#5c7772', paper: true,
     },
-    arcade: {
-      name: 'Arcade', description: 'Pixel blocks & electric color',
-      background: ['#17214a', '#101632', '#080c21'], accent: '#ffe16a',
-      colors: [[255,103,134], [90,224,250], [255,224,106], [137,255,172], [188,133,255], [255,159,88], [97,164,255], [248,130,218]],
-      white: ['#f3f0de', '#e6e3d3', '#cbc8bd'], black: ['#37457a', '#26345f', '#172344'],
-      grid: 'rgba(110,161,255,0.16)', border: '#8e94ae', label: '#464d73',
+    symphony: {
+      name: 'Symphony', description: 'Gilded ribbons & a living score',
+      background: ['#ece1d2', '#fffaf0', '#f5e8d7'], accent: '#c39148',
+      colors: [[176,104,36], [162,56,74], [44,116,98], [106,70,152], [46,98,156], [182,88,58], [76,122,56], [142,66,118]],
+      white: ['#c6b7a3', '#fffcf4', '#e6dccc'], black: ['#211c1a', '#39302b', '#140f0e'],
+      grid: 'rgba(118,81,40,0.065)', border: '#ad9982', label: '#695642', paper: true, reactive: true,
+    },
+    resonance: {
+      ...classic, name: 'Resonance', description: 'Classic keys & ribbons of light',
+      background: ['#040406', '#0b090f', '#160e14'], grid: 'rgba(205,200,194,0.065)', accent: '#ebdfd2',
+      reactive: true, particles: false,
+    },
+    supernova: {
+      name: 'Supernova', description: 'Solar eclipse & comet trails',
+      background: ['#050711', '#0b1323', '#06080f'], accent: '#ffae67',
+      colors: [[81,201,255], [255,147,79], [255,105,156], [255,211,112], [86,235,193], [169,139,255], [106,158,255], [236,151,255]],
+      white: ['#111929', '#3e495b', '#212938'], black: ['#04060b', '#151b26', '#030409'],
+      grid: 'rgba(159,190,230,0.045)', border: '#090d16', label: '#d4dfed', reactive: true,
     },
   };
-  const normalize = value => Object.prototype.hasOwnProperty.call(styles, value) ? value : 'classic';
+  const normalize = value => Object.prototype.hasOwnProperty.call(styles, value) ? value : 'resonance';
   const keyboardStyles = {
-    theme: 'Match visualizer style', ivory: 'Ivory', sketch: 'Drawn (Sketchbook)', neon: 'Neon keys',
+    theme: 'Match theme',
+    classic: 'Classic',
+    ivory: 'Ivory',
+    sketch: 'Drawn (Sketchbook)',
+    watercolor: 'Watercolor',
+    symphony: 'Symphony (Ivory & Ebony)',
+    supernova: 'Supernova (Eclipse)',
+    neon: 'Neon',
   };
   const normalizeKeyboard = value => Object.prototype.hasOwnProperty.call(keyboardStyles, value) ? value : 'theme';
   const effectiveKeyboard = (value,theme) => normalizeKeyboard(value)==='theme' && theme==='sketch' ? 'sketch' : normalizeKeyboard(value);
+  const noteStyles = {
+    theme: 'Match theme',
+    classic: 'Classic (Glossy)',
+    sketch: 'Drawn (Sketchbook)',
+    watercolor: 'Watercolor',
+    symphony: 'Symphony (Ribbons)',
+    resonance: 'Resonance (Glass)',
+    supernova: 'Supernova (Comets)',
+  };
+  const normalizeNoteStyle = value => Object.prototype.hasOwnProperty.call(noteStyles, value) ? value : 'theme';
+  const effectiveNoteStyle = (value, theme) => {
+    const normalized = normalizeNoteStyle(value);
+    return normalized === 'theme' ? normalize(theme) : normalized;
+  };
+  const sheetStyles = {
+    theme: 'Match theme',
+    classic: 'Classic (Engraved)',
+    sketch: 'Drawn (Sketchbook)',
+  };
+  const normalizeSheetStyle = value => Object.prototype.hasOwnProperty.call(sheetStyles, value) ? value : 'theme';
+  const effectiveSheetStyle = (value, theme) => {
+    const normalized = normalizeSheetStyle(value);
+    return normalized === 'theme' ? (normalize(theme) === 'sketch' ? 'sketch' : 'classic') : normalized;
+  };
   const keyColor = (color,isBlack) => isBlack ? color.map(v=>Math.round(v*0.8)) : color;
   function keyboard(styleId, theme) {
     if (styleId === 'ivory') return {
@@ -66,8 +96,9 @@
       white: ['#3c205a', '#25183f', '#12162e'], black: ['#181a3c', '#0e1230', '#050b20'],
       border: '#42e4ef', label: '#a7ecf2', felt: '#46ecf1', activeLabel: '#ffffff',
     };
-    return { white: theme.white, black: theme.black, border: theme.border,
-      label: theme.label, felt: theme.accent, activeLabel: theme.paper ? '#342d28' : '#ffffff' };
+    const source = Object.prototype.hasOwnProperty.call(styles, styleId) ? styles[styleId] : theme;
+    return { white: source.white, black: source.black, border: source.border,
+      label: source.label, felt: source.accent, activeLabel: source.paper ? '#342d28' : '#ffffff' };
   }
 
   function sketchShape(ctx,x,y,width,height,phase){
@@ -86,7 +117,23 @@
     ctx.stroke();
   }
   function keyboardDetail(ctx, styleId, x, y, width, height, isBlack, motion = null, seed = 0) {
-    if (styleId === 'sketch') {
+    if (styleId === 'symphony' || styleId === 'supernova') {
+      const solar = styleId === 'supernova';
+      const lip = Math.min(isBlack ? 6 : 4, height * 0.12);
+      const edge = y + height - lip;
+      ctx.fillStyle = isBlack ? 'rgba(0,0,0,0.6)' : 'rgba(0,0,0,0.14)';
+      ctx.fillRect(x + 0.5, edge, width - 1, lip);
+      ctx.fillStyle = solar ? 'rgba(194,222,255,0.32)' : 'rgba(255,244,216,0.60)';
+      ctx.fillRect(x + 1, y + 2, 0.85, height - lip - 2);
+      ctx.fillRect(x + 1, edge - 1, width - 2, 1);
+      if (isBlack) {
+        ctx.fillStyle = 'rgba(255,255,255,0.08)';
+        ctx.beginPath();
+        ctx.moveTo(x + 1.5, y + 2); ctx.lineTo(x + width - 1, y + 2);
+        ctx.lineTo(x + width - 1, edge - height * 0.13); ctx.lineTo(x + 1.5, edge);
+        ctx.fill();
+      }
+    } else if (styleId === 'sketch') {
       ctx.save();
       const phase=seed*7.13+(motion?Math.floor(motion.time*8):0)*1.73;
       const sway=motion?(motion.held?0.7:0.25):0;
@@ -165,41 +212,622 @@
     ctx.fillRect(0, 0, width, height);
   }
 
+  function glow(ctx, x, y, rx, ry, color, opacity) {
+    if (opacity <= 0 || rx <= 0 || ry <= 0) return;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(rx, ry);
+    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+    g.addColorStop(0, rgba(color, opacity));
+    g.addColorStop(0.34, rgba(color, opacity * 0.48));
+    g.addColorStop(1, rgba(color, 0));
+    ctx.fillStyle = g;
+    ctx.fillRect(-1, -1, 2, 2);
+    ctx.restore();
+  }
+
+  // Bake the turbulent plasma once. Animate a second layer over the fixed solar limb.
+  const solarRadius = 144;
+  let corona, flare, sky;
+  function solarTextures() {
+    let seed = 129;
+    const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+    const field = Float32Array.from({length: 65536}, random);
+    function noise(x, y) {
+      const ix = Math.floor(x), iy = Math.floor(y);
+      let u = x - ix, v = y - iy;
+      u *= u * (3 - 2 * u);
+      v *= v * (3 - 2 * v);
+      const i = (ix + iy * 256) & 65535;
+      return (field[i] * (1 - u) + field[(i + 1) & 65535] * u) * (1 - v) +
+        (field[(i + 256) & 65535] * (1 - u) + field[(i + 257) & 65535] * u) * v;
+    }
+    corona = document.createElement('canvas');
+    const size = corona.width = corona.height = 480;
+    const brush = corona.getContext('2d');
+    const pixels = brush.createImageData(size, size);
+    const data = pixels.data;
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const dx = (x + 0.5 - size / 2) / solarRadius, dy = (y + 0.5 - size / 2) / solarRadius;
+        const r = Math.sqrt(dx * dx + dy * dy);
+        if (r < 1 || r > 1.66) continue;
+        const d = Math.max(0, r - 1);
+        const u = dx / r, v = dy / r;
+        const swirl = noise(dx * 5, dy * 5) + 0.38 * noise(dx * 19, dy * 19);
+        const a = u * 18 + 2 * swirl + d * 5, b = v * 18 + swirl - d * 3;
+        const fire = noise(a, b) * 0.56 + noise(a * 3, b * 3) * 0.27 + noise(a * 9, b * 9) * 0.17;
+        const rays = noise(u * 93 + d * 3, v * 93 + d * 2);
+        const hot = Math.pow(Math.abs(u * 0.83 + v * 0.55), 5);
+        const light = (0.18 + hot * 0.82) * (0.5 + swirl * 0.8);
+        const heat = light * (Math.exp(-d * 8) * fire ** 3 * 9 +
+          Math.exp(-d * 3.7) * (0.19 + rays * 0.28) + Math.exp(-d * 65) * 1.45);
+        const i = (y * size + x) * 4;
+        data[i] = 395 * heat;
+        data[i + 1] = 130 * heat ** 1.28;
+        data[i + 2] = 61 * heat ** 1.64;
+        data[i + 3] = 255 * Math.min(1, (1.66 - r) * 5);
+      }
+    }
+    brush.putImageData(pixels, 0, 0);
+    // Fade the moving plasma into the limb so bass hits don't reveal a second hard ring.
+    flare = document.createElement('canvas');
+    flare.width = flare.height = size;
+    const layer = flare.getContext('2d');
+    layer.translate(size / 2, size / 2);
+    layer.rotate(-0.28);
+    layer.drawImage(corona, -size / 2, -size / 2);
+    layer.globalCompositeOperation = 'destination-out';
+    const mask = layer.createRadialGradient(0, 0, solarRadius, 0, 0, solarRadius * 1.12);
+    mask.addColorStop(0, '#000'); mask.addColorStop(1, 'transparent');
+    layer.fillStyle = mask;
+    layer.fillRect(-size / 2, -size / 2, size, size);
+    sky = document.createElement('canvas');
+    sky.width = 1600; sky.height = 800;
+    const stars = sky.getContext('2d');
+    for (let i = 0; i < 1900; i++) {
+      const x = random() * sky.width, y = random() * sky.height, s = random() ** 5;
+      if (i < 80) glow(stars, x, 700 - x * 0.36 + (random() - 0.5) * 310, 140 + s * 300, 75, [56, 108, 183], 0.045);
+      if (s > 0.94) glow(stars, x, y, 6, 6, [132, 194, 255], 0.32);
+      stars.fillStyle = 'rgba(214,228,255,' + (0.12 + s * 0.67) + ')';
+      stars.fillRect(x, y, 0.85 + s * 1.45, 0.85 + s * 1.45);
+    }
+  }
+
+  function backdrop(style, w, h, gradient) {
+    const layer = document.createElement('canvas');
+    layer.width = w; layer.height = Math.ceil(h);
+    const ctx = layer.getContext('2d', {alpha: false});
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, w, layer.height);
+    if (style === 'symphony') {
+      const light = ctx.createLinearGradient(0, 0, w * 0.78, h * 0.56);
+      light.addColorStop(0, '#8e532c38'); light.addColorStop(0.24, '#fff7dcb0');
+      light.addColorStop(0.41, '#fffdf0cc'); light.addColorStop(0.67, '#fff4d738'); light.addColorStop(1, '#a5612617');
+      ctx.fillStyle = light;
+      ctx.fillRect(0, 0, w, h);
+      paper(ctx, w, h);
+    } else if (style === 'supernova') {
+      if (!corona) solarTextures();
+      const r = Math.min(w * 0.192, h * 0.268);
+      ctx.drawImage(sky, 0, 0, w, h);
+      ctx.translate(w * 0.71, h * 0.437);
+      ctx.globalCompositeOperation = 'lighter';
+      glow(ctx, -r * 0.45, r * 0.08, r * 3.25, r * 1.7, [44, 88, 157], 0.34);
+      glow(ctx, r, 0, r * 2.7, r * 2.2, [202, 69, 26], 0.16);
+      const extent = r * corona.width / solarRadius;
+      ctx.globalAlpha = 0.69;
+      ctx.drawImage(corona, -extent / 2, -extent / 2, extent, extent);
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'source-over';
+      const disk = ctx.createRadialGradient(0, 0, r * 0.65, 0, 0, r);
+      disk.addColorStop(0, '#03040a'); disk.addColorStop(0.93, '#080a12'); disk.addColorStop(1, '#352227');
+      ctx.fillStyle = disk;
+      ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill();
+      const rim = ctx.createLinearGradient(-r, -r, r, r);
+      rim.addColorStop(0, '#ffedbc'); rim.addColorStop(0.31, '#ff9348'); rim.addColorStop(0.48, '#815547');
+      rim.addColorStop(0.6, '#ffa152'); rim.addColorStop(1, '#fff1c6');
+      ctx.strokeStyle = rim;
+      ctx.lineWidth = Math.max(0.9, r * 0.012);
+      ctx.stroke();
+    }
+    return layer;
+  }
+
+  function eclipse(ctx, w, h, time, energy, bass, wave) {
+    const r = Math.min(w * 0.192, h * 0.268);
+    const x = w * 0.71, y = h * 0.437;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.globalCompositeOperation = 'lighter';
+    const extent = r * corona.width / solarRadius;
+    ctx.save();
+    ctx.globalAlpha = 0.12 + energy * 0.87;
+    const size = extent * (1 + bass * 0.11 + 0.018 * Math.sin(time * 0.58));
+    ctx.drawImage(flare, -size / 2, -size / 2, size, size);
+    ctx.restore();
+    const a = 0.57 + 0.08 * Math.sin(time * 0.35);
+    const fx = -Math.cos(a) * r, fy = -Math.sin(a) * r;
+    glow(ctx, fx, fy, r * 0.65, r * 0.65, [255, 101, 38], 0.44 + energy * 0.44);
+    glow(ctx, fx, fy, r * 0.22, r * 0.22, [255, 203, 131], 0.92);
+    glow(ctx, fx, fy, r * (0.7 + energy), r * 0.018, [255, 212, 135], 0.7);
+    if (wave) {
+      const angle = a - Math.PI + wave.progress * Math.PI * 2;
+      glow(ctx, Math.cos(angle) * r, Math.sin(angle) * r, r * 0.52, r * 0.52, [255, 144, 68], wave.strength);
+    }
+    ctx.restore();
+  }
+
+  function manuscript(ctx, w, h, energy, time, particles) {
+    glow(ctx, w * 0.43, h, w * 0.8, h * 1.24, [255, 170, 54], 0.025 + energy * 0.21);
+    if (!particles) return;
+    ctx.save();
+    for (let i = 0; i < 65; i++) {
+      const x = (i * 0.618 % 1) * w + 9 * Math.sin(time * 0.37 + i);
+      const p = (i * 0.271 + time * (0.018 + 0.004 * (i % 5))) % 1;
+      const r = (i % 6 ? 1.4 : 7) * Math.min(1, h / 420);
+      ctx.fillStyle = i % 4 ? '#ffffff' : '#c38e37';
+      ctx.globalAlpha = Math.sin(Math.PI * p) * (r > 3 ? 0.19 : 0.48);
+      ctx.beginPath(); ctx.arc(x, (1 - p) * h, r, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function arrangeStaff(notes, handFor, header) {
+    const ppq = header?.ppq || 480;
+    const lanes = [[], []];
+    for (const n of notes) {
+      const hand = handFor(n);
+      const upper = hand ? hand === 'right' : n.midi >= 60;
+      const lane = lanes[upper ? 0 : 1];
+      const beat = Math.round((n.ticks == null ? n.start * 2 : n.ticks / ppq) * 4) / 4;
+      let chord = lane.at(-1);
+      if (!chord || chord.beat !== beat) {
+        chord = {beat, heads: [], duration: 0, hand, start: n.start, end: n.end, velocity: 0};
+        lane.push(chord);
+      }
+      const pc = n.midi % 12;
+      const pitch = Math.floor(n.midi / 12) * 7 + [0,0,1,1,2,3,3,4,4,5,5,6][pc];
+      const y = (upper ? 41 : 29) - pitch;
+      if (!chord.heads.some(head => head.y === y)) chord.heads.push({y, sharp: [1,3,6,8,10].includes(pc)});
+      chord.duration = Math.max(chord.duration, n.durationTicks == null ? (n.end - n.start) * 2 : n.durationTicks / ppq);
+      chord.end = Math.max(n.end, chord.end);
+      chord.velocity = Math.max(chord.velocity, n.velocity);
+    }
+    for (const lane of lanes) {
+      for (const chord of lane) {
+        chord.heads.sort((a, b) => a.y - b.y);
+        chord.top = chord.heads[0].y;
+        chord.bottom = chord.heads.at(-1).y;
+        chord.up = chord.top + chord.bottom >= 0;
+      }
+      for (let i = 0; i < lane.length; i++) {
+        const a = lane[i], b = lane[i + 1];
+        if (!b || a.duration >= 0.85 || b.duration >= 0.85 ||
+            b.beat - a.beat > 0.5 || Math.floor(a.beat) !== Math.floor(b.beat)) continue;
+        a.up = b.up = a.top + b.top + a.bottom + b.bottom >= 0;
+        const edge = a.up ? Math.min(a.top, b.top) - 6 : Math.max(a.bottom, b.bottom) + 6;
+        a.beam = b.beam = edge;
+        a.join = b.beat - a.beat;
+        i++;
+      }
+    }
+    return lanes;
+  }
+
+  function staff(ctx, w, h, time, lanes, header, enabled, dark = false, sheetStyle = 'classic', motionTime = null) {
+    const step = Math.min(h / 54, w / 128, 10);
+    const beat = header ? header.secondsToTicks(time) / header.ppq : time * 2;
+    const spacing = step * 15;
+    const cursor = w * 0.24;
+    const ink = dark ? '244,235,218' : '80,53,34';
+    const drawn = sheetStyle === 'sketch';
+    const sketchFrame = drawn && motionTime != null ? Math.floor(motionTime * 8) : 0;
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = Math.max(0.6, step * (drawn ? 0.14 : 0.11));
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'center';
+    const line = (x, y, x2, y2, seed = 0) => {
+      ctx.beginPath();
+      if (!drawn) {
+        ctx.moveTo(x, y);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+        return;
+      }
+      const dx = x2 - x, dy = y2 - y;
+      const dist = Math.hypot(dx, dy);
+      const segs = Math.max(2, Math.min(18, Math.ceil(dist / 42)));
+      const nx = dist ? -dy / dist : 0, ny = dist ? dx / dist : 0;
+      const amp = Math.min(1.15, Math.max(0.18, dist * 0.012));
+      for (let s = 0; s <= segs; s++) {
+        const u = s / segs;
+        const jitter = s === 0 || s === segs ? 0 : Math.sin(seed * 7.13 + s * 2.91 + sketchFrame * 1.73) * amp;
+        const px = x + dx * u + nx * jitter;
+        const py = y + dy * u + ny * jitter;
+        if (s === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    };
+    for (let lane = 0; lane < 2; lane++) {
+      const mid = h * 0.445 + step * (lane ? 8 : -8);
+      ctx.strokeStyle = 'rgba(' + ink + ',' + (drawn ? 0.18 : 0.14) + ')';
+      ctx.fillStyle = 'rgba(' + ink + ',' + (dark ? 0.18 : 0.2) + ')';
+      for (let j = -4; j <= 4; j += 2) line(0, mid + step * j, w, mid + step * j, lane * 13 + j);
+      ctx.font = step * (lane ? 9.4 : 11.5) + (drawn ? 'px "Segoe Script",Georgia,serif' : 'px Georgia,serif');
+      ctx.fillText(lane ? '𝄢' : '𝄞', step * 4, mid);
+      const groups = lanes[lane];
+      let lo = 0, hi = groups.length;
+      while (lo < hi) {
+        const index = (lo + hi) >> 1;
+        if (groups[index].beat < beat - cursor / spacing - 1) lo = index + 1;
+        else hi = index;
+      }
+      ctx.save();
+      ctx.beginPath(); ctx.rect(step * 8, 0, w - step * 8, h); ctx.clip();
+      const endBeat = beat + (w - cursor) / spacing;
+      const from = Math.max(0, Math.ceil(beat - cursor / spacing));
+      ctx.strokeStyle = 'rgba(' + ink + ',' + (drawn ? 0.2 : 0.16) + ')';
+      ctx.fillStyle = 'rgba(' + ink + ',0.15)';
+      ctx.font = step * 6 + 'px Georgia,serif';
+      let next = lo;
+      for (let k = from; k <= endBeat; k++) {
+        const x = cursor + (k - beat) * spacing;
+        const measure = header ? header.ticksToMeasures(k * header.ppq) : k / 4;
+        if (Math.abs(measure - Math.round(measure)) < 0.001) line(x - step * 2.8, mid - step * 4, x - step * 2.8, mid + step * 4, k + lane * 31);
+        while (next < groups.length && groups[next].beat < k) next++;
+        const prev = groups[next - 1];
+        if (prev && groups[next] && prev.beat + prev.duration <= k && groups[next].beat >= k + 1) ctx.fillText('𝄽', x, mid);
+      }
+      for (let i = lo; i < groups.length; i++) {
+        const a = groups[i];
+        const x = cursor + (a.beat - beat) * spacing;
+        if (x > w + step * 2) break;
+        const active = time >= a.start && time < a.end && enabled[a.hand] !== false;
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, Math.min(1, (x - step * 8) / (w * 0.07), (w - x) / (w * 0.09)));
+        ctx.translate(x, mid);
+        ctx.scale(step, step);
+        ctx.lineWidth = drawn ? 0.2 : 0.16;
+        if (active) glow(ctx, 0, (a.top + a.bottom) / 2, 4.5, 5, [247, 171, 62], 0.24 * a.velocity);
+        ctx.strokeStyle = ctx.fillStyle = active ? (dark ? '#ffd892a0' : '#ac651fa3') :
+          'rgba(' + ink + ',' + (a.end <= time ? 0.095 : 0.195) + ')';
+        for (let j = 0; j < a.heads.length; j++) {
+          const head = a.heads[j], y = head.y;
+          const side = j && a.heads[j - 1].y === y - 1 ? (a.up ? 2 : -2) : 0;
+          if (head.sharp) {
+            ctx.font = '3.6px Georgia,serif';
+            ctx.fillText('♯', side - 2.2, y);
+          }
+          for (let n = 6; n <= Math.abs(y); n += 2) line(-1.7, Math.sign(y) * n, 1.7, Math.sign(y) * n, i + j + n);
+          ctx.beginPath(); ctx.ellipse(side, y, 1.14, 0.83, -0.34, 0, Math.PI * 2);
+          if (drawn) {
+            if (a.duration < 1.85) {
+              ctx.save(); ctx.globalAlpha *= 0.42; ctx.fill(); ctx.restore();
+            }
+            ctx.stroke();
+            const wobble = Math.sin(i * 3.7 + j * 5.1 + sketchFrame * 1.73) * 0.12;
+            ctx.beginPath(); ctx.ellipse(side + wobble, y - wobble * 0.6, 1.08, 0.78, -0.28, 0, Math.PI * 2);
+            ctx.stroke();
+          } else if (a.duration >= 1.85) ctx.stroke(); else ctx.fill();
+        }
+        if (a.duration < 3.85) {
+          const dir = a.up ? 1 : -1, sx = dir * 1.01;
+          const tip = a.beam ?? (a.up ? a.top - 6.5 : a.bottom + 6.5);
+          line(sx, a.up ? a.bottom : a.top, sx, tip, i * 11 + lane);
+          if (a.join) {
+            ctx.lineWidth = 0.8;
+            line(sx, tip, sx + a.join * 15, tip, i * 17 + lane);
+            if (a.join <= 0.25) line(sx, tip + dir * 1.45, sx + a.join * 15, tip + dir * 1.45, i * 19 + lane);
+          } else if (a.duration < 0.85 && a.beam == null) {
+            ctx.beginPath(); ctx.moveTo(sx, tip);
+            ctx.bezierCurveTo(sx + 0.3, tip + dir * 1.5, sx + 2.7, tip + dir * 1.5, sx + 1.6, tip + dir * 4.4);
+            ctx.quadraticCurveTo(sx + 1.9, tip + dir * 2.6, sx, tip + dir * 1.5);
+            if (drawn) ctx.stroke(); else ctx.fill();
+          }
+        }
+        ctx.restore();
+      }
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  function atmosphere(ctx, w, h, time, energy, bass, particles, strikes, [left, right]) {
+    // Sample each impact across the keyboard. Wider, higher crests follow harder strikes.
+    const steps = 96;
+    const lift = new Float32Array(steps + 1);
+    for (const {kl, age, note} of strikes) {
+      const center = (kl.x + kl.width / 2) / w;
+      const radius = 0.07 + note.velocity * 0.1 + age * 0.24;
+      const strength = note.velocity ** 2 * (1 - Math.exp(-age * 12)) * (1 - age) ** 2;
+      for (let i = 0; i < lift.length; i++) {
+        const d = (i / steps - center) / radius;
+        lift[i] += strength / (1 + d * d) ** 2;
+      }
+    }
+    for (let i = 0; i < lift.length; i++) lift[i] = 1 - Math.exp(-lift[i] * 1.8);
+
+    glow(ctx, w * 0.5, h * 0.78, w * (0.78 + bass * 0.22), h * (0.95 + energy * 0.55),
+      [255, 152, 91], energy * 0.21);
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let layer = 0; layer < 3; layer++) {
+      const start = w * (0.36 - layer * 0.14);
+      const tint = ctx.createLinearGradient(start, 0, start + w * 0.56, 0);
+      tint.addColorStop(0, rgba(left, 1));
+      tint.addColorStop(1, rgba(right, 1));
+      ctx.strokeStyle = tint;
+      const phase = time * (0.48 + layer * 0.15) + layer * 2.2;
+      for (let j = 0; j < 20; j++) {
+        const f = j / 19;
+        ctx.beginPath();
+        for (let i = 0; i < lift.length; i++) {
+          const u = i / steps;
+          const fold = Math.sin(9 * u + phase + f * 1.4) + 0.48 * Math.sin(14 * u - phase + f);
+          const height = 0.14 + layer * 0.026 + energy * 0.14 + lift[i] * (0.32 - layer * 0.055)
+            + fold * (0.046 + energy * 0.055 + bass * 0.027) - f * 0.13;
+          ctx.lineTo(w * u, h * (1 - height));
+        }
+        ctx.lineWidth = Math.max(1, h * (0.0025 + f * 0.035));
+        ctx.globalAlpha = (0.2 + energy * 0.38) * (j === 0 ? 1 : 0.17 * (1 - f) ** 2);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+    if (!particles) return;
+    // Seed the dust so seeking and offline renders land on the same frame.
+    let seed = 517;
+    const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+    for (let i = 0; i < 160; i++) {
+      const depth = random();
+      const x = w * random() + Math.sin(i + time * 0.32) * h * 0.012;
+      const y = h * (1 - (random() + time * (0.009 + depth * 0.02)) % 1);
+      const size = h * (0.002 + depth * depth * 0.007);
+      glow(ctx, x, y, size, size, [255, 237, 212], (0.04 + random() * 0.14) * (0.8 + energy));
+    }
+  }
+
+  // Each sounding key casts light in its own hand/track color. Chords spread along the felt.
+  function resonance(ctx, x, y, width, height, key, energy, bass, particles) {
+    const power = key.velocity ** 2;
+    const attack = Math.exp(-key.age * 5);
+    const strength = key.alpha * (0.12 + power * 0.58 + attack * 0.18);
+    const rise = Math.min(height * 0.7, width * (3 + 6 * power + 5 * attack));
+    glow(ctx, x, y, width * (3 + energy * 3), rise, key.col, strength * 0.48);
+    glow(ctx, x, y, width * 0.92, rise, key.col, strength * 0.6);
+    glow(ctx, x, y, width * (4 + bass * 6), width * 0.43, key.col, strength);
+    if (!particles || key.age < 0.22) return;
+    // Stagger a few slower sparks through sustained notes and pedal releases.
+    for (let i = 0; i < 3 + 7 * power; i++) {
+      const elapsed = key.age - 0.22 - i * 0.11;
+      if (elapsed < 0) break;
+      const p = elapsed % 1;
+      const dx = Math.sin(x + i * 2.4 + p * 2) * (0.37 + p * 1.1);
+      ctx.fillStyle = rgba(key.col, strength * (1 - p));
+      ctx.beginPath();
+      ctx.arc(x + width * dx, y - rise * p * (0.6 + 0.22 * Math.sin(i)), 0.7 + power, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  function fountain(ctx, x, y, width, color, velocity, pitch, age, seed) {
+    const power = velocity ** 2;
+    const count = Math.round(6 + power * (pitch > 65 ? 28 : 22));
+    for (let i = 0; i < count; i++) {
+      const phase = seed * 2.34 + i * 7.17;
+      const p = age / (0.69 + 0.3 * Math.sin(phase));
+      if (p >= 1) continue;
+      const drift = Math.sin(phase * 4.73);
+      const size = 0.55 + 1.15 * Math.cos(phase * 1.71) ** 2;
+      const speed = width * (2 + power * 10) * (0.38 + 0.62 * Math.cos(phase * 2.63) ** 2);
+      const px = x + width * (drift * (0.2 + p * (2 + 2 * power)) + Math.sin(phase + p * 6) * p * 0.45);
+      const py = y - speed * p * (2 - p);
+      ctx.globalAlpha = (1 - p) * (0.52 + power * 0.47);
+      ctx.fillStyle = i % 4 ? rgba(color, 1) : '#f5fbff';
+      ctx.beginPath();
+      ctx.ellipse(px, py, size, size + 3 * power * (1 - p) ** 5, drift * 0.45, 0, Math.PI * 2);
+      ctx.fill();
+      if (i % 5 === 0) glow(ctx, px, py, size * 5, size * 5, color, 0.5);
+    }
+  }
+
+  function strike(ctx, style, x, y, width, color, velocity, age, pitch, seed, particles) {
+    const solar = style !== 'symphony';
+    const force = 0.3 + velocity * 0.7;
+    const flash = Math.max(0, 1 - age / 0.32) ** 2 * force;
+    const amber = [255, 174, 65];
+    ctx.save();
+    if (solar) ctx.globalCompositeOperation = 'lighter';
+    if (flash > 0) {
+      glow(ctx, x, y, width * 2, width * 2.25, solar ? color : amber, flash * 0.78);
+      glow(ctx, x, y - 1, width * (solar ? 4.5 : 2), 4, [255, 244, 204], flash);
+    }
+    if (particles && style === 'resonance') {
+      fountain(ctx, x, y, width, color, velocity, pitch, age, seed);
+    } else if (particles) {
+      const count = solar ? Math.ceil((4 + velocity * 6) * (pitch > 67 ? 1.4 : 1)) : Math.ceil(velocity * 5);
+      for (let i = 0; i < count; i++) {
+        const phase = i * 17.37 + seed * 9.7;
+        const p = age / (0.65 + 0.34 * Math.sin(phase));
+        if (p >= 1) continue;
+        const drift = Math.cos(phase * 3.68);
+        const travel = 1 - (1 - p) ** 2;
+        const px = x + width * (drift * travel * (solar ? 2.1 : 0.93) + Math.sin(phase + p * 4) * 0.24);
+        const py = y - width * force * (1.8 + 4.2 * Math.abs(Math.sin(phase * 1.4))) * travel;
+        ctx.globalAlpha = (1 - p) ** 1.25 * force;
+        if (solar) {
+          ctx.strokeStyle = i % 3 ? rgba(color, 1) : '#ffcc8c';
+          ctx.lineWidth = 0.9 + (i % 3) * 0.45;
+          ctx.beginPath(); ctx.moveTo(px, py);
+          ctx.lineTo(px - drift * 3 * (1 - p), py + 1 + 7 * (1 - p) ** 3); ctx.stroke();
+        } else {
+          ctx.fillStyle = i % 2 ? '#b67719' : '#ffcc59';
+          ctx.beginPath();
+          ctx.ellipse(px, py, 1.4 + Math.sin(phase + p * 9), 3.1, phase + p * 4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+    ctx.restore();
+  }
+
+  function keyLight(ctx, style, x, y, w, h, key, isBlack) {
+    const solar = style !== 'symphony';
+    const color = key.col;
+    ctx.save();
+    ctx.globalAlpha = (key.ghosted ? 0.16 : key.alpha) * (0.58 + 0.42 * key.velocity);
+    const reflection = ctx.createLinearGradient(x, y, x, y + h);
+    reflection.addColorStop(0, rgba(color, 1));
+    reflection.addColorStop(0.45, rgba(color, solar ? 0.85 : 0.58));
+    reflection.addColorStop(0.94, rgba(color, isBlack ? 0.45 : 0.24));
+    reflection.addColorStop(1, rgba(color, 0.92));
+    ctx.fillStyle = reflection;
+    ctx.fillRect(x + 0.6, y, w - 1.2, h - 1);
+    if (!key.ghosted) {
+      ctx.fillStyle = solar ? rgba(color, 1) : '#fbd688';
+      ctx.fillRect(x + 1, y + h - 5, w - 2, 2);
+      if (key.age < 0.38) {
+        const p = key.age / 0.38;
+        glow(ctx, x + w / 2, y + h * (1 - (1 - p) ** 2), w * 0.78, h * 0.37, solar ? [210, 243, 255] : [255, 232, 148], (1 - p) * 0.92);
+      }
+    }
+    ctx.restore();
+  }
+
+  // Keep the silhouette inside the MIDI lane, including very short black-key notes.
+  function ribbon(ctx, x, y, w, h, color, velocity, active) {
+    const foot = Math.min(h * 0.35, w * 0.56);
+    const bend = Math.min(h * 0.25, w * 1.7);
+    ctx.beginPath();
+    ctx.moveTo(x + w * 0.08, y + foot * 0.55);
+    ctx.quadraticCurveTo(x + w * 0.54, y + foot * 0.68, x + w * 0.92, y);
+    ctx.bezierCurveTo(x + w * 0.75, y + bend, x + w, y + h - bend, x + w, y + h - foot);
+    ctx.quadraticCurveTo(x + w * 0.9, y + h - foot * 0.25, x + w * 0.42, y + h);
+    ctx.quadraticCurveTo(x, y + h - foot * 0.12, x, y + h - foot * 0.6);
+    ctx.bezierCurveTo(x + w * 0.08, y + h - bend, x + w * 0.2, y + bend, x + w * 0.08, y + foot * 0.55);
+    ctx.closePath();
+    const silk = ctx.createLinearGradient(x, y, x + w, y);
+    const ink = color.map((v, i) => Math.round(v * 0.55 + [19, 7, 12][i]));
+    silk.addColorStop(0, '#976029');
+    silk.addColorStop(0.08, '#ffdc90');
+    silk.addColorStop(0.14, rgba(ink, 1));
+    silk.addColorStop(0.42, rgba(color, 1));
+    silk.addColorStop(0.86, rgba(ink, 1));
+    silk.addColorStop(1, '#d59643');
+    ctx.fillStyle = silk;
+    ctx.fill();
+    ctx.lineWidth = Math.min(1.15, w * 0.09);
+    ctx.strokeStyle = active ? '#ffda7b' : '#90551b99';
+    ctx.stroke();
+    ctx.clip();
+    const fold = ctx.createLinearGradient(x, y, x + Math.min(w, h * 0.45), y + h);
+    fold.addColorStop(0, '#431b222e');
+    fold.addColorStop(0.26, 'rgba(255,245,223,' + (0.14 + 0.21 * velocity) + ')');
+    fold.addColorStop(0.5, '#23132833');
+    fold.addColorStop(0.88, '#ffc87700');
+    fold.addColorStop(1, '#ffe3a9');
+    ctx.fillStyle = fold;
+    ctx.fillRect(x, y, w, h);
+  }
+
+  function comet(ctx, x, y, w, h, color, velocity, active) {
+    const cx = x + w / 2, bottom = y + h;
+    const tip = Math.min(w * 0.62, h * 0.37);
+    glow(ctx, cx, y + h * 0.56, w * 1.1, h * 0.48, color, active ? 0.55 : 0.19 + 0.26 * velocity);
+    glow(ctx, cx, bottom - tip, w * 1.25, w * 1.52, color, 0.18 + 0.24 * velocity);
+    ctx.beginPath();
+    ctx.moveTo(cx, y);
+    ctx.quadraticCurveTo(x + w * 0.85, y + h * 0.64, x + w, bottom - tip);
+    ctx.lineTo(cx, bottom);
+    ctx.lineTo(x, bottom - tip);
+    ctx.quadraticCurveTo(x + w * 0.15, y + h * 0.64, cx, y);
+    ctx.closePath();
+    ctx.strokeStyle = 'rgba(8,14,28,0.6)';
+    ctx.lineWidth = w * 0.16;
+    ctx.stroke();
+    const tail = ctx.createLinearGradient(0, y, 0, bottom);
+    tail.addColorStop(0, rgba(color, 0.28));
+    tail.addColorStop(0.55, rgba(color, active ? 1 : 0.8));
+    tail.addColorStop(1, rgba(color, 1));
+    ctx.fillStyle = tail;
+    ctx.fill();
+    ctx.strokeStyle = tail;
+    ctx.lineWidth = Math.min(1.25, w * 0.13);
+    ctx.stroke();
+    const core = ctx.createLinearGradient(0, y, 0, bottom);
+    core.addColorStop(0, '#ffffff00');
+    core.addColorStop(0.84, 'rgba(255,255,255,' + (0.16 + velocity * 0.37) + ')');
+    core.addColorStop(1, '#fff8ea');
+    ctx.fillStyle = core;
+    ctx.beginPath();
+    ctx.moveTo(cx, y);
+    ctx.lineTo(cx + w * 0.19, bottom - tip);
+    ctx.lineTo(cx, bottom);
+    ctx.lineTo(cx - w * 0.19, bottom - tip);
+    ctx.fill();
+    ctx.fillStyle = '#fff9f1';
+    ctx.beginPath();
+    ctx.moveTo(x, bottom - tip);
+    ctx.lineTo(cx, bottom - tip * 0.43);
+    ctx.lineTo(x + w, bottom - tip);
+    ctx.lineTo(cx, bottom);
+    ctx.fill();
+  }
+
+  // Share the painted surface across notes. Only the artwork is quantized, never the MIDI bounds.
+  const sprites = new Map();
+  function drawSprite(ctx, style, x, y, width, height, color, velocity, active) {
+    const w = 32;
+    const ratio = height / width;
+    const h = Math.max(2, Math.min(768, Math.round(w * 2 ** (Math.round(Math.log2(ratio) * 6) / 6))));
+    const shade = Math.round(velocity * 5);
+    const key = [style, h, color, shade, active].join(':');
+    let tile = sprites.get(key);
+    const pad = style === 'supernova' ? 40 : 2;
+    if (!tile) {
+      tile = document.createElement('canvas');
+      tile.width = w + pad * 2;
+      tile.height = h + pad * 2;
+      const draw = style === 'symphony' ? ribbon : comet;
+      draw(tile.getContext('2d'), pad, pad, w, h, color, shade / 5, active);
+      if (sprites.size >= 128) sprites.delete(sprites.keys().next().value);
+      sprites.set(key, tile);
+    }
+    const px = pad * width / w, py = pad * height / h;
+    ctx.drawImage(tile, x - px, y - py, width + px * 2, height + py * 2);
+  }
+
   function note(ctx, styleId, x, y, width, height, color, velocity, active, seed = 0, motion = null) {
     styleId = normalize(styleId);
+    if (styleId === 'symphony' || styleId === 'supernova') {
+      drawSprite(ctx, styleId, x, y, width, height, color, velocity, active);
+      return;
+    }
     ctx.save();
     // Eight drawings per second gives crayon a gentle stop-motion feel.
     // The caller freezes this clock on pause and omits motion when reduced.
     const sketchFrame = motion ? Math.floor(motion.time * 8) : 0;
     const phase = seed * 7.13 + sketchFrame * 1.73;
-    if ((styleId === 'crayon' || styleId === 'sketch') && motion) {
+    if (styleId === 'sketch' && motion) {
       const sway = Math.min(0.8, width * 0.07);
       ctx.translate(Math.sin(phase) * sway, Math.cos(phase * 0.7) * 0.45);
     }
-    const radius = Math.min(styleId === 'watercolor' ? 9 : 3, width / 2, height / 2);
+    const radius = Math.min(
+      styleId === 'watercolor' ? 9 : 3,
+      width / 2,
+      height / 2,
+    );
     ctx.beginPath();
-    if (styleId === 'crayon' || styleId === 'sketch') {
+    if (styleId === 'sketch') {
       sketchShape(ctx,x,y,width,height,phase);
     } else {
       ctx.roundRect(x, y, width, height, radius);
     }
-    if (styleId === 'arcade') {
-      ctx.fillStyle = rgba(color, active ? 1 : 0.82);
-      ctx.fillRect(Math.round(x), Math.round(y), Math.ceil(width), Math.ceil(height));
-      ctx.fillStyle = 'rgba(255,255,255,0.25)';
-      ctx.fillRect(Math.round(x) + 2, Math.round(y) + 2, Math.max(1, width - 4), Math.min(3, height / 4));
-      ctx.strokeStyle = rgba(color, 0.55);
-      ctx.lineWidth = 2;
-      ctx.strokeRect(Math.round(x) + 1, Math.round(y) + 1, Math.max(1, width - 2), Math.max(1, height - 2));
-    } else if (styleId === 'neon') {
-      ctx.fillStyle = rgba(color, active ? 0.34 : 0.13 + velocity * 0.12);
-      ctx.fill();
-      ctx.shadowColor = rgba(color, 0.9);
-      ctx.shadowBlur = active ? 18 : 7;
-      ctx.strokeStyle = rgba(color, 0.7 + velocity * 0.3);
-      ctx.lineWidth = active ? 2 : 1.3;
-      ctx.stroke();
-    } else if (styleId === 'watercolor') {
+    if (styleId === 'watercolor') {
       const wash = ctx.createLinearGradient(x, y, x + width, y + height);
       wash.addColorStop(0, rgba(color, 0.65));
       wash.addColorStop(0.38, rgba(color, 0.24 + velocity * 0.2));
@@ -232,56 +860,35 @@
         const penY = y + ((motion.time * 22 + seed * 13) % Math.max(height, 1));
         ctx.moveTo(x, penY); ctx.lineTo(x + width, penY - 2); ctx.stroke();
       }
-    } else if (styleId === 'crayon') {
-      // Notes are fully colored from their first frame.
-      ctx.fillStyle = rgba(color, 0.18);
+    } else if (styleId === 'resonance') {
+      const glass = ctx.createLinearGradient(x, 0, x + width, 0);
+      glass.addColorStop(0, rgba(color, 0.88));
+      glass.addColorStop(0.15, rgba(color, 0.56));
+      glass.addColorStop(0.63, rgba(color, 0.32));
+      glass.addColorStop(1, rgba(color, 0.8));
+      ctx.shadowBlur = 4 + velocity * 5;
+      ctx.shadowColor = rgba(color, 0.45);
+      ctx.fillStyle = glass;
       ctx.fill();
-      ctx.strokeStyle = rgba(color, 0.75);
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
+      ctx.shadowBlur = 0;
       ctx.clip();
-      ctx.translate(x, y);
-      ctx.fillStyle = rgba(color, 0.56 + velocity * 0.25);
-      ctx.fillRect(-2, 0, width + 4, height);
-
-      // Back-and-forth hatching gives the pigment its crayon texture.
-      // Cap the stroke count so long MIDI notes remain cheap to render.
-      const rows = Math.min(100, Math.max(2, Math.ceil(height / 4)));
-      const spacing = height / rows;
-      ctx.strokeStyle = rgba(color, 0.3);
-      ctx.lineWidth = Math.min(2.2, Math.max(1, width * 0.12));
-      ctx.lineJoin = 'round';
-      ctx.beginPath();
-      for (let row = 0; row <= rows; row++) {
-        const strokeY = height - row * spacing;
-        const drift = Math.sin(row * 2.1 + phase) * 1.2;
-        ctx.moveTo(-1, strokeY + drift);
-        ctx.lineTo(width + 1, strokeY - 2 + drift);
-      }
+      const bevel = ctx.createLinearGradient(0, y, 0, y + height);
+      bevel.addColorStop(0, '#ffffff90');
+      bevel.addColorStop(Math.min(0.42, 5 / height), '#ffffff00');
+      bevel.addColorStop(0.77, '#ffffff00');
+      bevel.addColorStop(1, rgba(color, 0.8));
+      ctx.fillStyle = bevel;
+      ctx.fillRect(x, y, width, height);
+      ctx.lineWidth = 1.7;
+      ctx.strokeStyle = rgba(color.map(v => Math.round(120 + v * 0.5)), 0.84);
       ctx.stroke();
-
-      // Re-drawn grain shifts only a fraction of a pixel with each sketch.
-      ctx.save();
-      if (motion) ctx.translate(Math.sin(phase) * 0.6, Math.cos(phase) * 0.6);
-      ctx.fillStyle = texture(ctx, 'wax');
-      ctx.fillRect(-2, -2, width + 4, height + 4);
-      ctx.restore();
-
-      if (motion) {
-        // A light moving stroke keeps the wax looking alive.
-        const sweep = (motion.time * 0.7 + seed * 0.31) % 1;
-        const tipY = height * (1 - sweep);
-        const tipX = (0.5 + Math.sin(motion.time * 24 + seed) * 0.42) * width;
-        ctx.strokeStyle = rgba(color, 0.38);
-        ctx.lineWidth = Math.min(3, Math.max(1.2, width * 0.2));
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.moveTo(Math.max(0, tipX - width * 0.35), tipY + 1);
-        ctx.lineTo(Math.min(width, tipX + width * 0.35), tipY - 1);
-        ctx.stroke();
-      }
+      ctx.fillStyle = '#ffffff50';
+      ctx.fillRect(x + 1.6, y + 3, 0.85, Math.max(0, height * 0.58 - 3));
     } else {
-      if (active) { ctx.shadowColor = rgba(color, 0.7); ctx.shadowBlur = 14; }
+      if (active) {
+        ctx.shadowColor = rgba(color, 0.7);
+        ctx.shadowBlur = 14;
+      }
       const gloss = ctx.createLinearGradient(x, 0, x + width, 0);
       gloss.addColorStop(0, rgba(color, 0.55 + velocity * 0.4));
       gloss.addColorStop(1, rgba(color, 0.35 + velocity * 0.45));
@@ -305,19 +912,39 @@
     ctx.scale(2, 2);
     const bg = ctx.createLinearGradient(0, 0, 0, height);
     theme.background.forEach((color, i) => bg.addColorStop(i / 2, color));
-    ctx.fillStyle = bg; ctx.fillRect(0, 0, width, height);
-    if (theme.paper) paper(ctx, width, height);
+    if (theme.reactive) ctx.drawImage(backdrop(id, width, keyY, bg), 0, 0);
+    else { ctx.fillStyle = bg; ctx.fillRect(0, 0, width, height); }
+    const colors = theme.reactive ? [[56,189,248], [244,114,182]] : theme.colors;
+    if (id === 'resonance') {
+      atmosphere(ctx, width, keyY, 1.2, 0.8, 0.55, true, [], colors);
+    } else if (id === 'supernova') {
+      eclipse(ctx, width, keyY, 1, 0.66, 0.35, null);
+    } else if (id === 'symphony') {
+      manuscript(ctx, width, keyY, 0.4, 1, true);
+      const phrase = [52, 60, 64, 55, 67, 71, 60, 48, 72, 55, 67, 64, 71, 48, 67, 72]
+        .map((midi, i) => ({ midi, start: i * 0.52, end: i * 0.52 + 0.5, velocity: 0.8 }));
+      staff(ctx, width, keyY, 1.7, arrangeStaff(phrase, () => null), null, {});
+    } else if (theme.paper) paper(ctx, width, height);
     ctx.strokeStyle = theme.grid;
     for (let x = 0; x < width; x += 40) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, keyY); ctx.stroke(); }
-    [[34,14,35,0], [75,48,66,1], [115,-9,40,2], [155,24,40,0], [195,73,43,2], [235,5,52,1], [275,57,30,3]].forEach(([x,y,h,c], i) => {
-      note(ctx, id, x, y, 13, h, theme.colors[c], 0.85, y + h >= keyY, i);
+    const samples = theme.reactive
+      ? [[24,5,46,0], [64,47,69,0], [94,-9,42,0], [124,23,34,1], [154,66,50,1], [174,8,35,1], [284,55,22,1]]
+      : [[34,14,35,0], [75,48,66,1], [115,-9,40,2], [155,24,40,0], [195,73,43,2], [235,5,52,1], [275,57,30,3]];
+    samples.forEach(([x,y,h,c], i) => {
+      if (id === 'resonance' && y + h >= keyY) resonance(ctx, x + 6, keyY, 12, keyY, {col:colors[c],alpha:1,velocity:0.9,age:0.12}, 0.8, 0.5);
+      note(ctx, id, x, y, 13, h, colors[c], 0.85, y + h >= keyY, i, id === 'resonance' ? {playheadY:keyY} : null);
+      if (theme.reactive && y + h >= keyY) strike(ctx, id, x + 6, keyY, 10, colors[c], 0.8, id === 'resonance' ? 0.19 : 0.08, 60, i, true);
     });
     for (let i = 0; i < 16; i++) {
       ctx.fillStyle = theme.white[1]; ctx.fillRect(i * 20, keyY, 19, 29);
-      if ([0,1,3,4,5].includes(i % 7)) { ctx.fillStyle = theme.black[1]; ctx.fillRect(i * 20 + 14, keyY, 11, 17); }
+      if (theme.reactive && (i === 3 || i === 7)) {
+        keyLight(ctx, id, i * 20, keyY, 19, 29, {col: colors[i === 3 ? 0 : 1], alpha: 1, velocity: 0.88, age: 0.08}, false);
+      }
+      const n = theme.reactive ? i - 1 : i;
+      if ([0,1,3,4,5].includes(n % 7)) { ctx.fillStyle = theme.black[1]; ctx.fillRect(n * 20 + 14, keyY, 11, 17); }
     }
     ctx.fillStyle = theme.accent; ctx.fillRect(0, keyY, width, 2);
   }
 
-  window.PianoStyles = { styles, normalize, keyboardStyles, normalizeKeyboard, effectiveKeyboard, keyColor, keyboard, keyboardDetail, keyboardPreview, note, paper, preview };
+  window.PianoStyles = { styles, normalize, keyboardStyles, normalizeKeyboard, effectiveKeyboard, noteStyles, normalizeNoteStyle, effectiveNoteStyle, sheetStyles, normalizeSheetStyle, effectiveSheetStyle, keyColor, keyboard, keyboardDetail, keyboardPreview, note, paper, backdrop, eclipse, manuscript, arrangeStaff, staff, glow, atmosphere, resonance, strike, keyLight, preview };
 })();

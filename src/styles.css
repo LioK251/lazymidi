@@ -132,8 +132,12 @@
 .update-notice [role=alert] {margin:12px 0 0;}
 .visualizer-appearance::backdrop {background:#0004;}
 .visualizer-appearance > .converter-options {align-items:end;}
+.visualizer-appearance > .converter-options.appearance-quick-row {grid-template-columns:1fr 1fr auto;}
 .visualizer-appearance > .converter-options > .field {margin-bottom:0;}
 .visualizer-appearance > .converter-options > .toggle {min-height:34px;}
+.visualizer-appearance .appearance-group {margin-top:10px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;}
+.visualizer-appearance .appearance-group > summary {cursor:pointer;font-weight:600;}
+@media(max-width:720px) {.visualizer-appearance > .converter-options.appearance-quick-row {grid-template-columns:1fr;}}
 .sheet-transpose-input {width:72px;font:inherit;line-height:1.2;height:1.5em;min-height:0;padding:0 4px;}
 .sheet-point-action,.sheet-point-action:hover,.sheet-point-action:active {background:transparent;border:0;outline:0;min-width:28px;min-height:28px;padding:0 6px;color:var(--muted);font-size:20px;line-height:1;}
 .sheet-point-action:hover {color:#fff;}

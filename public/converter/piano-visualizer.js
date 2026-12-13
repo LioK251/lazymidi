@@ -107,7 +107,9 @@
   };
   function handFor(note) { return handOverrides[note.id] || handEstimates[note.id]; }
   function currentHands() { return Object.assign({}, handEstimates, handOverrides); }
+  let sheetLayout;
   function persistHands() {
+    sheetLayout = null;
     try { localStorage.setItem(handStorageKey, JSON.stringify(handOverrides)); }
     catch (_) { toolStatus('Correction applied, but browser storage is full or unavailable.'); }
   }
@@ -190,7 +192,10 @@
     if (hit) selectNote(hit.id);
   });
   seekBar?.addEventListener('change', () => { if (editingHands) refreshNoteChoices(); });
-  tool('appearance')?.addEventListener('click', () => parent.postMessage({type:'converter-open-appearance'}, location.origin));
+  // WebKit loses the iframe sender if postMessage is a tail call on a native click.
+  tool('appearance')?.addEventListener('click', () => {
+    parent.postMessage({type:'converter-open-appearance'}, location.origin);
+  });
 
   const artwork = window.PianoStyles;
   let visualStyle = artwork.normalize(loadSheetsSettingsSync().visualizer_style);
@@ -365,19 +370,21 @@
     }
   }
 
+  let previousVolume = 0.8;
+  function saveVolume() {
+    const volume = Number(volumeSlider.value);
+    if (volume > 0) previousVolume = volume;
+    void saveSheetsSettings({...loadSheetsSettingsSync(), visualizer_volume: previousVolume, visualizer_muted: volume === 0});
+  }
   if (volumeSlider) {
+    volumeSlider.addEventListener('change', saveVolume);
     volumeSlider.addEventListener('input', () => setVolume(parseFloat(volumeSlider.value)));
   }
   if (volumeIcon) {
-    let prevVol = 0.8;
     volumeIcon.addEventListener('click', () => {
-      if (parseFloat(volumeSlider.value) > 0) {
-        prevVol = parseFloat(volumeSlider.value);
-        volumeSlider.value = 0;
-      } else {
-        volumeSlider.value = prevVol;
-      }
-      setVolume(parseFloat(volumeSlider.value));
+      volumeSlider.value = volumeSlider.valueAsNumber > 0 ? '0' : String(previousVolume);
+      setVolume(volumeSlider.valueAsNumber);
+      saveVolume();
     });
   }
 
@@ -617,6 +624,7 @@
     const midiObj = new Midi(cloneMidiBuffer());
 
     midi = midiObj;
+    sheetLayout = null;
     totalDuration = finiteNumber(midi.duration, 0);
     showLoading('Extracting notes...', 9);
 
@@ -638,6 +646,8 @@
         eventEnd = Math.max(eventEnd, end);
         allNotes.push({
           id: ti + ':' + ni,
+          ticks: n.ticks,
+          durationTicks: n.durationTicks,
           piano: !track.instrument.percussion && track.instrument.number < 8,
           namedHand: enhancements.namedHand(track.name),
           start,
@@ -825,8 +835,33 @@
     if (token !== playbackToken) return false;
     await synth.addSMFDataToPlayer(segment.data);
     if (token !== playbackToken) return false;
+    let presetFallback = null;
+    if (currentSfId !== null && typeof synth.getSFontObject === 'function') {
+      try {
+        const sf = synth.getSFontObject(currentSfId);
+        if (sf) {
+          let fbBank = 0, fbProg = 0;
+          if (!sf.getPreset(0, 0) && typeof sf.getPresetIterable === 'function') {
+            for (const preset of sf.getPresetIterable()) {
+              fbBank = preset.getBankNum();
+              fbProg = preset.getNum();
+              break;
+            }
+          }
+          const selectDefault = (s, ch) => {
+            try { s.midiProgramSelect(ch, currentSfId, fbBank, fbProg); }
+            catch (_) { s.midiBankSelect(ch, fbBank); s.midiProgramChange(ch, fbProg); }
+          };
+          for (let ch = 0; ch < 48; ch++) selectDefault(synth, ch);
+          presetFallback = {
+            hasPreset: (bank, prog) => { try { return !!sf.getPreset(bank, prog); } catch (_) { return false; } },
+            selectDefault,
+          };
+        }
+      } catch (_) {}
+    }
     synth.hookPlayerMIDIEvents(enhancements.createHandRouter(segment.notes,
-      note => note.hand || handFor(note), hand => handEnabled[hand]));
+      note => note.hand || handFor(note), hand => handEnabled[hand], 0, presetFallback));
     playerHooked = true;
     await synth.playPlayer();
     return token === playbackToken;
@@ -942,14 +977,16 @@
     });
     updateSoundFontControl();
   }
-  function saveVideo(blob, filename) {
+  function saveVideo(blob, job) {
+    const {filename, format} = job;
+    const extension = blob.type.startsWith('video/mp4') ? 'mp4' : 'webm';
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = (window.ConverterNames.download(filename).replace(/\.(mid|midi)$/i, '') || 'visualizer') + '-visualizer.webm';
+    link.download = (window.ConverterNames.download(filename).replace(/\.(mid|midi)$/i, '') || 'visualizer') + '-visualizer.' + extension;
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
-    toolStatus('Video download started.');
+    toolStatus(format !== extension ? 'MP4 encoding unavailable. Downloading WebM instead.' : 'Video download started.');
   }
   function finishVideoRender(cancelled = false) {
     const job = recording;
@@ -961,13 +998,14 @@
     if (job.recorder.state !== 'inactive') job.recorder.stop();
     applyDeferredSoundFont();
   }
-  async function renderRealtimeVideo() {
+  async function renderRealtimeVideo(format) {
     if (!window.MediaRecorder || !canvas.captureStream) {
       toolStatus('Real-time video export is unavailable in this viewer.'); return;
     }
-    const mimeType = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
-      .find(type => MediaRecorder.isTypeSupported(type));
-    if (!mimeType) { toolStatus('This browser cannot record WebM video.'); return; }
+    const types = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+    if (format === 'mp4') types.unshift('video/mp4;codecs=avc1.64002a,mp4a.40.2', 'video/mp4');
+    const supported = types.filter(type => MediaRecorder.isTypeSupported(type));
+    if (!supported.length) { toolStatus('Video recording is unavailable in this viewer.'); return; }
     const frameSize = getVideoSize();
     if (!frameSize) return;
     resizeCanvas(frameSize);
@@ -978,12 +1016,19 @@
     const stream = new MediaStream([...videoStream.getVideoTracks(), ...audioDestination.stream.getAudioTracks()]);
     const chunks = [];
     let recorder;
-    try { recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 2400000, audioBitsPerSecond: 128000 }); }
-    catch (error) {
-      gainNode.disconnect(audioDestination); stream.getTracks().forEach(track => track.stop());
-      toolStatus('Could not start video recording: ' + error.message); return;
+    for (const mimeType of supported) {
+      try {
+        recorder = new MediaRecorder(stream, {mimeType, videoBitsPerSecond: 3600000, audioBitsPerSecond: 160000});
+        break;
+      } catch (_) { /* Some webviews advertise encoders unavailable on this device. */ }
     }
-    const job = { recorder, frameSize, cancelled: false, filename: currentFilename };
+    if (!recorder) {
+      gainNode.disconnect(audioDestination);
+      stream.getTracks().forEach(track => track.stop());
+      toolStatus('No supported video encoder is available.');
+      return;
+    }
+    const job = { recorder, frameSize, format, cancelled: false, filename: currentFilename };
     recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
     recorder.onerror = () => {
       if (recording === job) {
@@ -996,12 +1041,13 @@
       gainNode.disconnect(audioDestination);
       stream.getTracks().forEach(track => track.stop());
       if (job.cancelled || !chunks.length) return;
-      saveVideo(new Blob(chunks, {type: mimeType}), job.filename);
+      saveVideo(new Blob(chunks, {type: recorder.mimeType}), job);
     };
     recording = job;
     setRenderControlsBusy(true);
     renderButton.textContent = 'Cancel render';
-    toolStatus('Rendering in real time. Keep this tab visible.',true);
+    const notice = format === 'mp4' && !recorder.mimeType.startsWith('video/mp4') ? 'MP4 unavailable. Using WebM. ' : '';
+    toolStatus(notice + 'Rendering in real time. Keep this tab visible.', true);
     try {
       recorder.start(1000);
       const started = await startPlayback(0);
@@ -1069,8 +1115,9 @@
     renderFrame();
     const frameSize = getVideoSize();
     if (!frameSize) return;
-    const codec = await exporter.offlineVideoCodec(frameSize.bitmapWidth, frameSize.bitmapHeight, totalDuration, audioCtx.sampleRate);
+    const codec = await exporter.offlineVideoCodec(frameSize.bitmapWidth, frameSize.bitmapHeight, totalDuration, audioCtx.sampleRate, job.format);
     if (!codec) return;
+    const notice = job.format === 'mp4' && codec !== 'avc' ? 'MP4 unavailable. Using WebM. ' : '';
     signal.throwIfAborted();
     if (mode === 'image' && scene.media_url) await sceneMedia?.decode();
     signal.throwIfAborted();
@@ -1082,9 +1129,9 @@
     const audio = await renderOfflineAudio(duration, signal);
     signal.throwIfAborted();
     resizeCanvas(frameSize);
-    return await exporter.renderOfflineWebm({canvas, codec, audio, duration, signal,
+    return await exporter.renderOfflineVideo({canvas, codec, audio, duration, signal,
       draw: time => renderFrame({time, settings, style}),
-      progress: percent => { if (!signal.aborted) toolStatus(`Rendering offline · ${percent}%`, true); },
+      progress: percent => { if (!signal.aborted) toolStatus(notice + `Rendering offline · ${percent}%`, true); },
     });
   }
 
@@ -1100,7 +1147,8 @@
       toolStatus('Wait for the MIDI and SoundFont to finish loading before rendering.'); return;
     }
     stopPlayback();
-    const job = {controller: new AbortController(), filename: currentFilename, drawing: false};
+    const format = loadSheetsSettingsSync().visualizer_video_format === 'webm' ? 'webm' : 'mp4';
+    const job = {controller: new AbortController(), filename: currentFilename, format, drawing: false};
     offlineRender = job;
     setRenderControlsBusy(true);
     renderButton.textContent = 'Cancel render';
@@ -1116,9 +1164,9 @@
     particles.length = 0;
     startRenderLoop();
     if (job.controller.signal.aborted) toolStatus('Video render cancelled.');
-    else if (blob) saveVideo(blob, job.filename);
+    else if (blob) saveVideo(blob, job);
     else {
-      try { await renderRealtimeVideo(); }
+      try { await renderRealtimeVideo(format); }
       catch (error) { toolStatus('Could not start video recording: ' + error.message); }
     }
     applyDeferredSoundFont();
@@ -1247,6 +1295,7 @@
   // Cached background gradient (rebuilt only when canvas size changes)
   let bgGradient = null;
   let bgGradientKey = '';
+  let backdrop = null;
   let sceneMediaKey = '';
   let sceneMedia = null;
   let sceneMediaPlayPending = false;
@@ -1303,6 +1352,7 @@
   const particles = [];
   let lastFrameTs = 0;
   let crayonTime = 0;
+  const keyDepth = {};
 
   function lowerBoundByStart(value) {
     let lo = 0, hi = allNotes.length;
@@ -1312,6 +1362,55 @@
       else hi = mid;
     }
     return lo;
+  }
+
+  // Sample the song clock directly so seeking, pausing and video frames reproduce the same light.
+  function expressionAt(t, colorFor, still, resonance) {
+    const keys = {}, strikes = [];
+    let energy = 0, bass = 0, wave = null;
+    let chordStart = -Infinity, chordPower = 0, chordX = 0;
+    for (let i = lowerBoundByStart(t - maxNoteDuration - 2.5); i < allNotes.length; i++) {
+      const note = allNotes[i];
+      const age = t - note.start;
+      if (age < 0) break;
+      const kl = pianoKeyLayout[note.midi];
+      const hand = handFor(note);
+      if (!kl || handEnabled[hand] === false || note.velocity <= 0) continue;
+      const release = Math.max(0, t - note.end);
+      const pedal = Math.min(release, (note.releaseEnd ?? note.end) - note.end);
+      const held = Math.exp(-2 * pedal - 7 * (release - pedal));
+      const power = note.velocity ** 2;
+      if (!still) {
+        const swell = resonance
+          ? power * (1 - Math.exp(-age * 9)) * (0.72 * Math.exp(-age * 1.9) + 0.28 * Math.exp(-release * 3))
+          : (1 - Math.exp(-age * 12)) * power * (0.65 * Math.exp(-age * 2.8) + 0.35 * held);
+        energy += swell;
+        bass += swell * clamp01((65 - note.midi) / 25);
+        if (note.start - chordStart > 0.055) {
+          chordStart = note.start;
+          chordPower = 0;
+          chordX = 0;
+        }
+        chordPower += power;
+        chordX += (kl.x + kl.width / 2) * power;
+        const progress = (t - chordStart) / 1.3;
+        if (progress < 1 && chordPower > 0.9) {
+          const strength = Math.min(1, (chordPower - 0.9) * 0.65) * (1 - progress) ** 2;
+          if (!wave || strength > wave.strength) wave = { progress, strength, x: chordX / chordPower };
+        }
+      }
+      const alpha = still ? Number(t < note.end) : held;
+      if (alpha < 0.01 && (still || age >= 1)) continue;
+      const col = colorFor(note, hand);
+      if (!still && age < 1) strikes.push({kl, col, age, note, seed: i});
+      if (alpha < 0.01) continue;
+      const prev = keys[note.midi];
+      const down = t < note.end;
+      if (prev && (prev.down && !down || prev.down === down && prev.velocity * prev.alpha > note.velocity * alpha)) continue;
+      const depth = still ? 0 : (1 - Math.exp(-age * 65)) * Math.max(0, 1 - release * 12) ** 2;
+      keys[note.midi] = {col, velocity: note.velocity, alpha, depth, down, age: still ? Infinity : age};
+    }
+    return {keys, strikes, energy: 1 - Math.exp(-energy * 0.47), bass: 1 - Math.exp(-bass), wave};
   }
 
   function spawnParticles(kl, col, velocity, playheadY, dt) {
@@ -1376,6 +1475,7 @@
     const style        = exportFrame?.style ?? visualStyle;
     const PPS          = clamp(Number(viewSettings.visualizer_speed) || 200, 50, 800);
     const theme        = artwork.styles[style];
+    const resonance = style === 'resonance';
     const PIANO_HEIGHT = Math.min(120,Math.max(60,H*0.18));
     const BK_RATIO     = 0.63;
     const playheadY    = H - PIANO_HEIGHT;
@@ -1385,8 +1485,12 @@
     const animating = !!exportFrame || isPlaying && !isPaused;
     const scene = viewSettings.visualizer_scenes?.[style] || {};
     const keyboardStyle = artwork.effectiveKeyboard(scene.keyboard,style);
-    const animateCrayon = (style === 'crayon' || style === 'sketch') && !reduceMotion.matches;
-    if ((animateCrayon||keyboardStyle==='sketch'&&!reduceMotion.matches) && !isPaused && !document.hidden && !modal.classList.contains('hidden')) crayonTime += dt;
+    const noteStyle = artwork.effectiveNoteStyle(scene.notes,style);
+    const showSheet = scene.sheet ?? (style === 'symphony');
+    const sheetStyle = artwork.effectiveSheetStyle(scene.sheet_style,style);
+    const animateCrayon = (noteStyle === 'sketch' || keyboardStyle === 'sketch' || (showSheet && sheetStyle === 'sketch')) && !reduceMotion.matches;
+    if (theme.reactive && animateCrayon) crayonTime = t;
+    else if (animateCrayon && !isPaused && !document.hidden && !modal.classList.contains('hidden')) crayonTime += dt;
 
     // ── Background (cached vertical gradient) ──
     const blackRatio = keyboardStyle === 'ivory' ? 0.46 : 0.58;
@@ -1407,10 +1511,18 @@
         bgGradient.addColorStop(0.55, theme.background[1]);
         bgGradient.addColorStop(1, theme.background[2]);
       }
+      backdrop = theme.reactive && sceneMode === 'theme' && playheadY > 0 ? artwork.backdrop(style, W, playheadY, bgGradient) : null;
       bgGradientKey = gradKey;
     }
-    ctx.fillStyle = bgGradient;
-    ctx.fillRect(0, 0, W, H);
+    if (backdrop) {
+      ctx.drawImage(backdrop, 0, 0);
+      // Clear the recess behind depressed keys, including fractional pixels after a resize.
+      ctx.fillStyle = theme.black[2];
+      ctx.fillRect(0, playheadY, W, PIANO_HEIGHT);
+    } else {
+      ctx.fillStyle = bgGradient;
+      ctx.fillRect(0, 0, W, H);
+    }
     const hasMedia = (sceneMode === 'image' || sceneMode === 'video') && drawSceneMedia(scene, W, H);
     if (hasMedia) {
       ctx.fillStyle = `rgba(0,0,0,${clamp(Number(scene.dim ?? 25) || 0, 0, 80) / 100})`;
@@ -1421,13 +1533,44 @@
       if(tool('tools-status').textContent===sceneError)toolStatus('');
       sceneMedia=null;sceneMediaKey='';sceneError='';
     }
-    if (theme.paper && !hasMedia) artwork.paper(ctx, W, H);
+    const colorByHands = viewSettings.hand_color_mode !== 'tracks';
+    const handColors = Object.fromEntries(['left', 'right'].map(hand => [hand,
+      (viewSettings['hand_' + hand + '_color'] || (hand === 'left' ? '#38bdf8' : '#f472b6')).slice(1).match(/../g).map(v => parseInt(v, 16))]));
+    const colorFor = (note, hand) => colorByHands && hand ? handColors[hand] : theme.colors[note.track % theme.colors.length];
+    const still = reduceMotion.matches;
+    const expression = theme.reactive ? expressionAt(t, colorFor, still, resonance) : null;
+    const solar = style === 'supernova';
+    if (showSheet && playheadY > 0) {
+      const base = sceneMode === 'solid' || sceneMode === 'spotlight' ? sceneColor : theme.background[1];
+      const [r, g, b] = base.slice(1).match(/../g).map(v => parseInt(v, 16));
+      const dark = hasMedia || (r * 0.299 + g * 0.587 + b * 0.114 < 140);
+      if (!sheetLayout && allNotes.length && !still) sheetLayout = artwork.arrangeStaff(allNotes, handFor, midi?.header);
+      ctx.save();
+      ctx.beginPath(); ctx.rect(0, 0, W, playheadY); ctx.clip();
+      artwork.staff(ctx, W, playheadY, still ? 0 : t, still || !sheetLayout ? [[], []] : sheetLayout, midi?.header, handEnabled, dark, sheetStyle, still ? null : crayonTime);
+      ctx.restore();
+    }
+    if (backdrop) {
+      ctx.save();
+      ctx.beginPath(); ctx.rect(0, 0, W, playheadY); ctx.clip();
+      if (resonance) {
+        const colors = colorByHands ? [handColors.left, handColors.right] : theme.colors;
+        artwork.atmosphere(ctx, W, playheadY, still ? 0 : t, expression.energy, expression.bass,
+          viewSettings.visualizer_particles !== false, expression.strikes, colors);
+      } else if (solar) {
+        artwork.eclipse(ctx, W, playheadY, still ? 0 : t, expression.energy, expression.bass, expression.wave);
+      } else {
+        artwork.manuscript(ctx, W, playheadY, expression.energy, t, !still && viewSettings.visualizer_particles !== false);
+      }
+      ctx.restore();
+    } else if (!expression && theme.paper && !hasMedia) artwork.paper(ctx, W, H);
 
     const effect = scene.effect || viewSettings.visualizer_effect;
     const strength = clamp(Number(scene.strength ?? viewSettings.visualizer_effect_strength) || 0, 0, 100) / 100;
     const effectTime = reduceMotion.matches ? 0 : t;
     if (strength > 0 && effect !== 'none') {
       ctx.save();
+      try {
       ctx.beginPath(); ctx.rect(0, 0, W, playheadY); ctx.clip();
       if (effect === 'stars') {
         for (let i = 0; i < 65; i++) {
@@ -1460,7 +1603,7 @@
           ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, playheadY); ctx.stroke();
         }
       }
-      ctx.restore();
+      } finally { ctx.restore(); }
     }
 
     // ── Vertical octave grid lines ──
@@ -1477,17 +1620,28 @@
 
     // ── Falling notes + active keys (single windowed pass) ──
     // Show the full note area ahead so notes are visible before they play
-    const viewStart = t - (noteAreaH / PPS);      // past notes (just scrolled off)
+    const viewStart = expression ? t : t - (noteAreaH / PPS);
     const viewEnd   = t + (noteAreaH / PPS) + 0.2; // future notes filling canvas top
     const activeKeys = {};
     noteHitboxes = [];
-    const colorByHands = viewSettings.hand_color_mode !== 'tracks';
-    const handColors = Object.fromEntries(['left', 'right'].map(hand => [hand,
-      (viewSettings['hand_' + hand + '_color'] || (hand === 'left' ? '#38bdf8' : '#f472b6')).slice(1).match(/../g).map(v => parseInt(v, 16))]));
-
     ctx.save();
+    try {
     ctx.beginPath(); ctx.rect(0, 0, W, playheadY); ctx.clip();
 
+    if (resonance && !still) {
+      const width = clamp(W / 52, 10, 34);
+      const {keys, energy, bass, wave} = expression;
+      for (const n in keys) {
+        const kl = pianoKeyLayout[n];
+        artwork.resonance(ctx, kl.x + kl.width / 2, playheadY, width, playheadY, keys[n], energy, bass, viewSettings.visualizer_particles !== false);
+      }
+      if (wave) {
+        const spread = width * (1 + 18 * (1 - (1 - wave.progress) ** 3));
+        for (const side of [-1, 1]) {
+          artwork.glow(ctx, wave.x + spread * side, playheadY, width * 5, width * 0.85, [255, 220, 171], wave.strength * 0.66);
+        }
+      }
+    }
     // allNotes is sorted by start: begin at the first note that could still
     // overlap the window and stop as soon as starts pass the window end.
     const iFrom = lowerBoundByStart(viewStart - maxNoteDuration);
@@ -1502,9 +1656,7 @@
 
       const hand = handFor(note);
       const ghosted = hand && !handEnabled[hand];
-      const col = colorByHands && hand
-        ? handColors[hand]
-        : theme.colors[note.track % theme.colors.length];
+      const col = colorFor(note, hand);
       const isActive = t >= note.start && t < note.end;
       if (isActive) {
         const prev = activeKeys[note.midi];
@@ -1519,11 +1671,11 @@
       const nx   = kl.x + 1;
       const nw   = Math.max(2, kl.width - 2);
       let motion = null;
-      if (animateCrayon && botY >= 0 && topY <= playheadY) {
-        motion = { time: crayonTime };
-      }
+      if (expression && (botY < 0 || topY >= playheadY)) continue;
+      if (noteStyle === 'resonance') motion = {playheadY};
+      else if (noteStyle === 'sketch' && !reduceMotion.matches && botY >= 0 && topY <= playheadY) motion = { time: crayonTime, playheadY };
       ctx.save();if(ghosted)ctx.globalAlpha=0.2;
-      artwork.note(ctx, style, nx, topY, nw, nh, artwork.keyColor(col,kl.isBlack), note.velocity, isActive, i, motion);
+      artwork.note(ctx, noteStyle, nx, topY, nw, nh, artwork.keyColor(col,kl.isBlack), note.velocity, isActive, i, motion);
       ctx.restore();
       if (editingHands && note.piano && botY >= 0 && topY <= playheadY) {
         noteHitboxes.push({ id: note.id, x: nx, y: Math.max(0, topY), w: nw, h: Math.min(botY, playheadY) - Math.max(0, topY) });
@@ -1536,53 +1688,103 @@
       }
     }
     ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0;
-
-    // ── Particles (drawn inside the note-area clip) ──
-    updateAndDrawParticles(animating ? dt : 0);
-    ctx.restore();
+    if (expression) {
+      const width = clamp(W / 52, 10, 34);
+      for (const n in expression.keys) {
+        const kl = pianoKeyLayout[n], key = expression.keys[n];
+        artwork.glow(ctx, kl.x + kl.width / 2, playheadY, width * 1.22, width * (1.1 + 1.8 * key.velocity),
+          solar || resonance ? key.col : [255, 171, 56], key.alpha * (0.25 + key.velocity * 0.38));
+      }
+      const first = Math.max(0, expression.strikes.length - 32);
+      for (let i = first; i < expression.strikes.length; i++) {
+        const {kl, col, age, note, seed} = expression.strikes[i];
+        artwork.strike(ctx, style, kl.x + kl.width / 2, playheadY, width, col, note.velocity, age, note.midi, seed,
+          viewSettings.visualizer_particles !== false && i >= expression.strikes.length - 14);
+      }
+    } else {
+      const stepDt = animating ? dt : 0.016;
+      for (const n in keyDepth) {
+        if (!activeKeys[n]) {
+          keyDepth[n] = Math.max(0, keyDepth[n] - stepDt * 11);
+          if (keyDepth[n] <= 0.005) delete keyDepth[n];
+        }
+      }
+      for (const n in activeKeys) {
+        if (!activeKeys[n].ghosted) keyDepth[n] = Math.min(1, (keyDepth[n] || 0) + stepDt * 24);
+      }
+      updateAndDrawParticles(animating ? dt : 0);
+    }
+    } finally { ctx.restore(); }
 
     // ── Playhead glow band + line ──
-    if (!theme.paper) {
+    if (!theme.paper && (!expression || resonance)) {
       const glow = ctx.createLinearGradient(0, playheadY - 26, 0, playheadY);
       glow.addColorStop(0, theme.accent + '00');
-      glow.addColorStop(1, theme.accent + '38');
+      glow.addColorStop(1, resonance ? 'rgba(255,221,182,' + expression.energy * 0.24 + ')' : theme.accent + '38');
       ctx.fillStyle = glow;
       ctx.fillRect(0, playheadY - 26, W, 26);
     }
-    ctx.strokeStyle = theme.accent; ctx.lineWidth = 2;
-    ctx.shadowColor = theme.accent; ctx.shadowBlur = theme.paper ? 0 : 10;
+    ctx.strokeStyle = resonance ? theme.accent + '80' : theme.accent;
+    ctx.lineWidth = expression ? 1 : 2;
+    ctx.shadowColor = theme.accent; ctx.shadowBlur = theme.paper || solar ? 0 : 10;
     ctx.beginPath(); ctx.moveTo(0, playheadY); ctx.lineTo(W, playheadY); ctx.stroke();
     ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0;
 
     // ── Piano keyboard — white keys ──
     const keyboard = artwork.keyboard(keyboardStyle, theme);
+    const keyTheme = keyboardStyle === 'theme' ? style : keyboardStyle;
+    const lightKeys = theme.reactive && keyboardStyle === 'theme';
+    const themedKeys = keyTheme === 'symphony' || keyTheme === 'supernova';
+    const solarKeys = keyTheme === 'supernova';
+    const depthFor = n => keyboardStyle === 'sketch' ? 0 : expression
+      ? expression.keys[n]?.depth ?? 0
+      : keyDepth[n] || (activeKeys[n] ? 1 : 0);
+    const lightFor = n => expression?.keys[n] || activeKeys[n];
     const whiteGrad = ctx.createLinearGradient(0, playheadY, 0, playheadY + PIANO_HEIGHT);
     whiteGrad.addColorStop(0, keyboard.white[0]);
+    if (themedKeys) whiteGrad.addColorStop(0.46, solarKeys ? '#283446' : '#faf4e7');
     whiteGrad.addColorStop(0.85, keyboard.white[1]);
     whiteGrad.addColorStop(1, keyboard.white[2]);
     for (let n = minNote; n <= maxNote; n++) {
       const kl = pianoKeyLayout[n];
       if (!kl || kl.isBlack) continue;
+      const depth = depthFor(n);
+      const pressY = depth * 4;
       ctx.fillStyle = whiteGrad;
-      ctx.fillRect(kl.x, playheadY, kl.width, PIANO_HEIGHT);
+      ctx.fillRect(kl.x, playheadY + pressY, kl.width, PIANO_HEIGHT - pressY);
+      if (keyboardStyle !== 'sketch' && !themedKeys) {
+        // 3D ivory specular highlight & bottom key-lip shading
+        ctx.fillStyle = 'rgba(255,255,255,0.48)';
+        ctx.fillRect(kl.x + 1, playheadY + pressY + 3, Math.max(1, kl.width - 2), 2);
+        ctx.fillStyle = `rgba(0,0,0,${0.09 + depth * 0.12})`;
+        ctx.fillRect(kl.x, playheadY + PIANO_HEIGHT - 4, kl.width, 4);
+        if (depth > 0.05) {
+          // Recessed inner side shadows when physically depressed
+          ctx.fillStyle = `rgba(0,0,0,${0.16 * depth})`;
+          ctx.fillRect(kl.x + 1, playheadY + pressY, 2, PIANO_HEIGHT - pressY);
+          ctx.fillRect(kl.x + kl.width - 3, playheadY + pressY, 2, PIANO_HEIGHT - pressY);
+        }
+      }
       ctx.strokeStyle = keyboard.border; ctx.lineWidth = 1;
-      if(keyboardStyle!=='sketch')ctx.strokeRect(kl.x, playheadY, kl.width, PIANO_HEIGHT);
-      if (activeKeys[n]) {
+      if(keyboardStyle!=='sketch')ctx.strokeRect(kl.x, playheadY + pressY, kl.width, PIANO_HEIGHT - pressY);
+      if (lightKeys && lightFor(n)) {
+        artwork.keyLight(ctx, style, kl.x, playheadY + pressY, kl.width, PIANO_HEIGHT - pressY, lightFor(n), false);
+      } else if (activeKeys[n]) {
         const ak = activeKeys[n];
         ctx.fillStyle = `rgba(${ak.col[0]},${ak.col[1]},${ak.col[2]},${(0.45 + ak.velocity * 0.45)*(ak.ghosted?0.2:1)})`;
-        ctx.fillRect(kl.x + 1, playheadY + 1, kl.width - 2, PIANO_HEIGHT - 2);
+        ctx.fillRect(kl.x + 1, playheadY + pressY + 1, kl.width - 2, PIANO_HEIGHT - pressY - 2);
       }
-      artwork.keyboardDetail(ctx, keyboardStyle, kl.x, playheadY, kl.width, PIANO_HEIGHT, false, keyboardStyle==='sketch'&&!reduceMotion.matches?{time:crayonTime,held:!!activeKeys[n]}:null,n);
+      artwork.keyboardDetail(ctx, themedKeys ? keyTheme : keyboardStyle, kl.x, playheadY + pressY, kl.width, PIANO_HEIGHT - pressY, false, keyboardStyle==='sketch'&&!reduceMotion.matches?{time:crayonTime,held:!!activeKeys[n]}:null,n);
       if (n % 12 === 0 && viewSettings.visualizer_labels !== false) {
         const octave = Math.floor(n / 12) - 1;
         ctx.font = '9px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
         ctx.fillStyle = activeKeys[n] ? keyboard.activeLabel : keyboard.label;
-        ctx.fillText('C' + octave, kl.x + kl.width / 2, playheadY + PIANO_HEIGHT - 3);
+        ctx.fillText('C' + octave, kl.x + kl.width / 2, playheadY + PIANO_HEIGHT - (themedKeys ? 6 : 3));
       }
     }
 
     // ── Red felt strip + shadow under the keybed (classic piano look) ──
-    ctx.fillStyle = keyboard.felt;
+    ctx.fillStyle = themedKeys ? solarKeys ? '#070d16' : '#70432c' : keyboard.felt;
     ctx.fillRect(0, playheadY, W, 3);
     const bedShadow = ctx.createLinearGradient(0, playheadY + 3, 0, playheadY + 12);
     bedShadow.addColorStop(0, 'rgba(0,0,0,0.35)');
@@ -1599,19 +1801,48 @@
     for (let n = minNote; n <= maxNote; n++) {
       const kl = pianoKeyLayout[n];
       if (!kl || !kl.isBlack) continue;
+      const bkDepth = depthFor(n);
+      const bkPressY = bkDepth * 3 + (themedKeys ? 2 : 0);
+      if (keyboardStyle !== 'sketch') {
+        // Soft drop shadow onto adjacent white keys (tightens as key depresses)
+        const sh = Math.max(0.5, 2.5 - bkDepth * 1.6);
+        ctx.fillStyle = `rgba(0,0,0,${0.28 - bkDepth * 0.08})`;
+        ctx.fillRect(kl.x + sh * 0.6, playheadY + 2, kl.width + sh * 0.5, bkh + sh);
+      }
       ctx.fillStyle = blackGrad;
-      ctx.fillRect(kl.x, playheadY, kl.width, bkh);
+      ctx.fillRect(kl.x, playheadY + bkPressY, kl.width, bkh - bkPressY);
+      if (keyboardStyle !== 'sketch' && !themedKeys) {
+        ctx.fillStyle = 'rgba(255,255,255,0.18)';
+        ctx.fillRect(kl.x + 1.5, playheadY + bkPressY + 2, Math.max(1, kl.width - 3), Math.max(2, bkh - bkPressY - 10));
+        ctx.fillStyle = 'rgba(0,0,0,0.48)';
+        ctx.fillRect(kl.x + 1, playheadY + bkh - 5, Math.max(1, kl.width - 2), 4);
+      }
       ctx.strokeStyle = keyboard.black[2]; ctx.lineWidth = 1;
-      ctx.strokeRect(kl.x, playheadY, kl.width, bkh);
-      if (activeKeys[n]) {
+      ctx.strokeRect(kl.x, playheadY + bkPressY, kl.width, bkh - bkPressY);
+      if (lightKeys && lightFor(n)) {
+        artwork.keyLight(ctx, style, kl.x, playheadY + bkPressY, kl.width, bkh - bkPressY, lightFor(n), true);
+      } else if (activeKeys[n]) {
         const ak = activeKeys[n];
         const color=artwork.keyColor(ak.col,true);
         ctx.fillStyle = `rgba(${color[0]},${color[1]},${color[2]},${(0.45 + ak.velocity * 0.45)*(ak.ghosted?0.2:1)})`;
-        ctx.fillRect(kl.x + 1, playheadY + 1, kl.width - 2, bkh - 2);
+        ctx.fillRect(kl.x + 1, playheadY + bkPressY + 1, kl.width - 2, bkh - bkPressY - 2);
       }
-      artwork.keyboardDetail(ctx, keyboardStyle, kl.x, playheadY, kl.width, bkh, true, keyboardStyle==='sketch'&&!reduceMotion.matches?{time:crayonTime,held:!!activeKeys[n]}:null,n);
+      artwork.keyboardDetail(ctx, themedKeys ? keyTheme : keyboardStyle, kl.x, playheadY + bkPressY, kl.width, bkh - bkPressY, true, keyboardStyle==='sketch'&&!reduceMotion.matches?{time:crayonTime,held:!!activeKeys[n]}:null,n);
     }
 
+    if (resonance && !still) {
+      for (const n in expression.keys) {
+        const kl = pianoKeyLayout[n], key = expression.keys[n];
+        const force = key.alpha * (0.45 + 0.55 * key.velocity);
+        artwork.glow(ctx, kl.x + kl.width / 2, playheadY, kl.width * (1.4 + key.velocity), 6, key.col, force);
+        ctx.fillStyle = 'rgba(255,255,255,' + force + ')';
+        ctx.fillRect(kl.x, playheadY, kl.width, 1.5);
+      }
+    }
+    if (themedKeys) {
+      ctx.fillStyle = solar ? '#76879b' : '#dfb66e';
+      ctx.fillRect(0, playheadY, W, 1);
+    }
     if (!exportFrame) updatePlaybackControls(t);
   }
 
@@ -1649,7 +1880,13 @@
     handEnabled.left = true; handEnabled.right = true; updateHandToggles();
     setToolsBusy(true);
     crayonTime = 0;
-    setVisualStyle(loadSheetsSettingsSync().visualizer_style);
+    const saved = loadSheetsSettingsSync();
+    if (volumeSlider && Number.isFinite(saved.visualizer_volume)) {
+      previousVolume = clamp(saved.visualizer_volume, 0.001, 1);
+      volumeSlider.value = saved.visualizer_muted ? '0' : String(previousVolume);
+      setVolume(volumeSlider.valueAsNumber);
+    }
+    setVisualStyle(saved.visualizer_style);
 
     stopPlayback();
     if (animFrameId) { cancelAnimationFrame(animFrameId); animFrameId = null; }
