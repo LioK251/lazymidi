@@ -223,9 +223,12 @@ it("groups chords once, draws the score behind any style, and lets Symphony opt 
     expect(staff.mock.lastCall![4][1][0].heads).toHaveLength(2);
     expect(staff.mock.lastCall![7]).toBe(true);
     expect(staff.mock.lastCall![8]).toBe("classic");
-    p.settings.visualizer_scenes.classic={sheet:true,sheet_style:"sketch",mode:"solid",color:"#010203"};
+    p.settings.visualizer_scenes.classic={sheet:true,sheet_style:"sketch",sheet_hit_color:"#38bdf8",mode:"solid",color:"#010203"};
+    p.ctx.fillText.mockClear();
     p.render(frame);
     expect(staff.mock.lastCall![8]).toBe("sketch");
+    expect(staff.mock.lastCall![10]).toBe("#38bdf8");
+    expect(p.ctx.fillText.mock.calls.some(([text])=>["𝄞","𝄢","𝄽","♯"].includes(String(text)))).toBe(false);
     staff.mockClear();p.render({...frame,style:"symphony"});
     expect(staff.mock.lastCall![7]).toBe(false);
     p.settings.visualizer_scenes.symphony={sheet:false};

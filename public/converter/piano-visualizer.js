@@ -1547,7 +1547,8 @@
       if (!sheetLayout && allNotes.length && !still) sheetLayout = artwork.arrangeStaff(allNotes, handFor, midi?.header);
       ctx.save();
       ctx.beginPath(); ctx.rect(0, 0, W, playheadY); ctx.clip();
-      artwork.staff(ctx, W, playheadY, still ? 0 : t, still || !sheetLayout ? [[], []] : sheetLayout, midi?.header, handEnabled, dark, sheetStyle, still ? null : crayonTime);
+      const sheetHitColor = /^#[0-9a-f]{6}$/i.test(scene.sheet_hit_color) ? scene.sheet_hit_color : null;
+      artwork.staff(ctx, W, playheadY, still ? 0 : t, still || !sheetLayout ? [[], []] : sheetLayout, midi?.header, handEnabled, dark, sheetStyle, still ? null : crayonTime, sheetHitColor);
       ctx.restore();
     }
     if (backdrop) {

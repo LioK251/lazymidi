@@ -94,6 +94,7 @@ export default function Visualizer(){
       mode:"theme",
       ...(scene.sheet!=null?{sheet:scene.sheet}:{}),
       ...(scene.sheet_style!=null?{sheet_style:scene.sheet_style}:{}),
+      ...(scene.sheet_hit_color!=null?{sheet_hit_color:scene.sheet_hit_color}:{}),
     },true);
   }
   function chooseStyle(value:string){setting("visualizer_style",value);flush();}
@@ -132,6 +133,7 @@ export default function Visualizer(){
           <details className="appearance-group"><summary>Background &amp; Sheet Music</summary><div className="converter-options">
             <label className="toggle"><input type="checkbox" checked={scene.sheet==null?style==="symphony":scene.sheet===true} onChange={e=>sceneSetting("sheet",e.target.checked)}/>Sheet music in background</label>
             <label className="field">Sheet music style<select disabled={!(scene.sheet==null?style==="symphony":scene.sheet===true)} value={window.PianoStyles.normalizeSheetStyle(scene.sheet_style)} onChange={e=>sceneSetting("sheet_style",e.target.value)}>{Object.entries(window.PianoStyles.sheetStyles).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
+            <label className="field">Sheet music hit color<input type="color" disabled={!(scene.sheet==null?style==="symphony":scene.sheet===true)} value={String(scene.sheet_hit_color??"#f7ab3e")} onChange={e=>sceneSetting("sheet_hit_color",e.target.value)}/></label>
             <label className="field">Background type<select value={String(scene.mode??"theme")} onChange={e=>sceneSetting("mode",e.target.value)}>
               <option value="theme">Match theme</option><option value="solid">Solid color</option><option value="spotlight">Spotlight</option><option value="image">Image</option><option value="video">Video</option>
             </select></label>

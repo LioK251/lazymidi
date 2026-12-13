@@ -415,7 +415,12 @@
     return lanes;
   }
 
-  function staff(ctx, w, h, time, lanes, header, enabled, dark = false, sheetStyle = 'classic', motionTime = null) {
+  function parseHex(hex) {
+    if (typeof hex !== 'string' || !/^#[0-9a-f]{6}$/i.test(hex)) return null;
+    return [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)];
+  }
+
+  function staff(ctx, w, h, time, lanes, header, enabled, dark = false, sheetStyle = 'classic', motionTime = null, hitColor = null) {
     const step = Math.min(h / 54, w / 128, 10);
     const beat = header ? header.secondsToTicks(time) / header.ppq : time * 2;
     const spacing = step * 15;
@@ -423,6 +428,7 @@
     const ink = dark ? '244,235,218' : '80,53,34';
     const drawn = sheetStyle === 'sketch';
     const sketchFrame = drawn && motionTime != null ? Math.floor(motionTime * 8) : 0;
+    const hitRgb = parseHex(hitColor);
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
@@ -451,13 +457,68 @@
       }
       ctx.stroke();
     };
+    const drawSketchClef = (isBass, cx, midY) => {
+      ctx.save();
+      ctx.translate(cx, midY);
+      ctx.scale(step, step);
+      ctx.strokeStyle = 'rgba(' + ink + ',' + (dark ? 0.22 : 0.24) + ')';
+      ctx.fillStyle = 'rgba(' + ink + ',' + (dark ? 0.22 : 0.24) + ')';
+      for (let pass = 0; pass < 2; pass++) {
+        const jx = Math.sin(sketchFrame * 1.73 + pass * 3.1 + (isBass ? 5 : 1)) * 0.12;
+        const jy = Math.cos(sketchFrame * 1.37 + pass * 2.3 + (isBass ? 7 : 2)) * 0.12;
+        ctx.lineWidth = pass === 0 ? 0.34 : 0.18;
+        ctx.beginPath();
+        if (isBass) {
+          ctx.moveTo(-1.3 + jx, -2.0 + jy);
+          ctx.bezierCurveTo(-1.7 + jx, -3.5 + jy, 1.3 + jx, -4.1 + jy, 1.7 + jx, -1.7 + jy);
+          ctx.bezierCurveTo(2.0 + jx, 0.5 + jy, 0.1 + jx, 2.3 + jy, -1.7 + jx, 3.2 + jy);
+          ctx.stroke();
+          if (pass === 0) {
+            ctx.beginPath(); ctx.arc(-1.2 + jx, -2.0 + jy, 0.48, 0, Math.PI * 2); ctx.fill();
+            ctx.beginPath(); ctx.arc(2.65 + jx, -2.9 + jy, 0.38, 0, Math.PI * 2); ctx.fill();
+            ctx.beginPath(); ctx.arc(2.65 + jx, -0.9 + jy, 0.38, 0, Math.PI * 2); ctx.fill();
+          }
+        } else {
+          ctx.moveTo(0.2 + jx, 2.2 + jy);
+          ctx.bezierCurveTo(-1.4 + jx, 2.1 + jy, -1.8 + jx, 0.2 + jy, -0.3 + jx, -0.4 + jy);
+          ctx.bezierCurveTo(1.2 + jx, -1.0 + jy, 2.0 + jx, 1.0 + jy, 0.6 + jx, 2.3 + jy);
+          ctx.bezierCurveTo(-1.2 + jx, 3.6 + jy, -2.6 + jx, 0.9 + jy, -1.1 + jx, -1.9 + jy);
+          ctx.bezierCurveTo(0.1 + jx, -4.2 + jy, 1.4 + jx, -6.2 + jy, 0.5 + jx, -7.2 + jy);
+          ctx.bezierCurveTo(-0.4 + jx, -8.0 + jy, -0.9 + jx, -5.8 + jy, -0.2 + jx, -3.2 + jy);
+          ctx.lineTo(0.4 + jx, 5.1 + jy);
+          ctx.bezierCurveTo(0.5 + jx, 6.4 + jy, -0.9 + jx, 6.7 + jy, -1.2 + jx, 5.7 + jy);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    };
+    const drawSketchRest = (cx, midY, seed) => {
+      ctx.save();
+      ctx.translate(cx, midY);
+      ctx.scale(step, step);
+      ctx.strokeStyle = 'rgba(' + ink + ',0.18)';
+      ctx.lineWidth = 0.28;
+      const j = Math.sin(seed * 4.1 + sketchFrame * 1.73) * 0.1;
+      ctx.beginPath();
+      ctx.moveTo(-0.6 + j, -2.6);
+      ctx.lineTo(0.7 - j, -1.0);
+      ctx.lineTo(-0.7 + j, 0.6);
+      ctx.lineTo(0.6 - j, 1.9);
+      ctx.quadraticCurveTo(-0.9 + j, 2.2, -0.2, 3.1);
+      ctx.stroke();
+      ctx.restore();
+    };
     for (let lane = 0; lane < 2; lane++) {
       const mid = h * 0.445 + step * (lane ? 8 : -8);
       ctx.strokeStyle = 'rgba(' + ink + ',' + (drawn ? 0.18 : 0.14) + ')';
       ctx.fillStyle = 'rgba(' + ink + ',' + (dark ? 0.18 : 0.2) + ')';
       for (let j = -4; j <= 4; j += 2) line(0, mid + step * j, w, mid + step * j, lane * 13 + j);
-      ctx.font = step * (lane ? 9.4 : 11.5) + (drawn ? 'px "Segoe Script",Georgia,serif' : 'px Georgia,serif');
-      ctx.fillText(lane ? '𝄢' : '𝄞', step * 4, mid);
+      if (drawn) {
+        drawSketchClef(!!lane, step * 4, mid);
+      } else {
+        ctx.font = step * (lane ? 9.4 : 11.5) + 'px Georgia,serif';
+        ctx.fillText(lane ? '𝄢' : '𝄞', step * 4, mid);
+      }
       const groups = lanes[lane];
       let lo = 0, hi = groups.length;
       while (lo < hi) {
@@ -479,7 +540,10 @@
         if (Math.abs(measure - Math.round(measure)) < 0.001) line(x - step * 2.8, mid - step * 4, x - step * 2.8, mid + step * 4, k + lane * 31);
         while (next < groups.length && groups[next].beat < k) next++;
         const prev = groups[next - 1];
-        if (prev && groups[next] && prev.beat + prev.duration <= k && groups[next].beat >= k + 1) ctx.fillText('𝄽', x, mid);
+        if (prev && groups[next] && prev.beat + prev.duration <= k && groups[next].beat >= k + 1) {
+          if (drawn) drawSketchRest(x, mid, k + lane * 17);
+          else ctx.fillText('𝄽', x, mid);
+        }
       }
       for (let i = lo; i < groups.length; i++) {
         const a = groups[i];
@@ -491,15 +555,24 @@
         ctx.translate(x, mid);
         ctx.scale(step, step);
         ctx.lineWidth = drawn ? 0.2 : 0.16;
-        if (active) glow(ctx, 0, (a.top + a.bottom) / 2, 4.5, 5, [247, 171, 62], 0.24 * a.velocity);
-        ctx.strokeStyle = ctx.fillStyle = active ? (dark ? '#ffd892a0' : '#ac651fa3') :
-          'rgba(' + ink + ',' + (a.end <= time ? 0.095 : 0.195) + ')';
+        if (active) glow(ctx, 0, (a.top + a.bottom) / 2, 4.5, 5, hitRgb ?? [247, 171, 62], 0.24 * a.velocity);
+        ctx.strokeStyle = ctx.fillStyle = active
+          ? (hitRgb ? rgba(hitRgb, dark ? 0.68 : 0.74) : (dark ? '#ffd892a0' : '#ac651fa3'))
+          : 'rgba(' + ink + ',' + (a.end <= time ? 0.095 : 0.195) + ')';
         for (let j = 0; j < a.heads.length; j++) {
           const head = a.heads[j], y = head.y;
           const side = j && a.heads[j - 1].y === y - 1 ? (a.up ? 2 : -2) : 0;
           if (head.sharp) {
-            ctx.font = '3.6px Georgia,serif';
-            ctx.fillText('♯', side - 2.2, y);
+            if (drawn) {
+              const sx = side - 2.2;
+              line(sx - 0.35, y - 1.45, sx - 0.35, y + 1.45, i + j + 1);
+              line(sx + 0.35, y - 1.55, sx + 0.35, y + 1.35, i + j + 2);
+              line(sx - 0.9, y - 0.25, sx + 0.9, y - 0.7, i + j + 3);
+              line(sx - 0.9, y + 0.7, sx + 0.9, y + 0.25, i + j + 4);
+            } else {
+              ctx.font = '3.6px Georgia,serif';
+              ctx.fillText('♯', side - 2.2, y);
+            }
           }
           for (let n = 6; n <= Math.abs(y); n += 2) line(-1.7, Math.sign(y) * n, 1.7, Math.sign(y) * n, i + j + n);
           ctx.beginPath(); ctx.ellipse(side, y, 1.14, 0.83, -0.34, 0, Math.PI * 2);
