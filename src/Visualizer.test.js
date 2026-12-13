@@ -5,6 +5,24 @@ import {resolve} from "node:path";
 import {JSDOM} from "jsdom";
 import {Midi} from "@tonejs/midi";
 
+it("keeps the Appearance click handler on the stack while messaging the parent in WebKit",()=>{
+  const source=name=>readFileSync(resolve("public/converter",name),"utf8");
+  const {window:w}=new JSDOM(source("visualizer.html"),{url:"http://localhost",runScripts:"outside-only"});
+  try{
+    w.matchMedia=()=>({matches:false});
+    w.HTMLCanvasElement.prototype.getContext=()=>({});
+    w.loadSheetsSettingsSync=()=>({});
+    const button=w.document.getElementById("pv-appearance");
+    const listeners=vi.spyOn(button,"addEventListener");
+    // A sentinel detects returning postMessage directly, which loses the iframe sender on Mac.
+    const post=vi.spyOn(w,"postMessage").mockReturnValue(Symbol());
+    for(const file of ["piano-styles.js","piano-enhancements.js","piano-visualizer.js"])w.eval(source(file));
+    const click=listeners.mock.calls.find(([type])=>type==="click")[1];
+    expect(click.call(button,new w.MouseEvent("click"))).toBeUndefined();
+    expect(post).toHaveBeenCalledWith({type:"converter-open-appearance"},w.location.origin);
+  }finally{w.close();}
+});
+
 it("updates the score, waits for export silence, resumes and releases audio on pagehide",async()=>{
   const channels=new Set(),windows=[];
   const midi=new Midi();midi.addTrack().addNote({midi:60,time:0,duration:2,velocity:0.7});

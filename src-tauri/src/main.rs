@@ -97,6 +97,7 @@ fn main() {
                 use tauri::Emitter;
                 let mut shortcuts = None;
                 let mut geometry_saved = std::time::Instant::now();
+                let mut last_emitted_sequence: Option<u64> = None;
                 loop {
                     std::thread::sleep(std::time::Duration::from_millis(34));
                     let state = handle.state::<commands::App>();
@@ -183,7 +184,10 @@ fn main() {
                         });
                         shortcuts = Some(desired);
                     }
-                    let _ = handle.emit("state", snapshot);
+                    if last_emitted_sequence != Some(snapshot.state_sequence) {
+                        last_emitted_sequence = Some(snapshot.state_sequence);
+                        let _ = handle.emit("state", snapshot);
+                    }
                 }
             });
             Ok(())
@@ -215,6 +219,12 @@ fn main() {
                             && !window.is_minimized().unwrap_or(true);
                         let _ = window.emit("sheet-visibility", visible);
                     }
+                }
+                if matches!(
+                    event,
+                    tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)
+                ) {
+                    overlays::save_geometry(window);
                 }
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                     overlays::save_geometry(window);

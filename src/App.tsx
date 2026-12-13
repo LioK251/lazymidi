@@ -514,7 +514,7 @@ export default function App() {
                   {state.analog_enabled && (
                     <>
                       <AnalogResponse profile={workingProfile} edit={editProfile} />
-                      {draft && (
+                      {draft && JSON.stringify(workingProfile.analog) !== JSON.stringify(profile.analog) && (
                         <div className="button-row">
                           <button disabled={busy} className="primary" onClick={() => run(() => applySettings(draft, draftRevision))}>
                             Apply analog settings
@@ -1329,7 +1329,7 @@ export default function App() {
           </div>
         )}
         {state.settings.show_converter && <div style={{display:tab==="Convert"?"block":"none",height:"100%"}}><Converter active={tab==="Convert"} showPiano={state.settings.show_piano_button} onError={setError}/></div>}
-        {tab === "Transposer" && <Transposer state={state} profile={workingProfile} edit={editProfile} send={send} apply={() => run(() => applySettings(draft!,draftRevision))} discard={() => setDraft(null)} dirty={!!draft} busy={busy} />}
+        {tab === "Transposer" && <Transposer state={state} profile={profile} save={(change) => immediate((s) => change(s.profiles.find((p) => p.id === s.selected_profile)!))} send={send} busy={busy} />}
         {tab === "Settings" && (
           <div className="split settings">
             <section className="primary-panel">

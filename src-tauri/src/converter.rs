@@ -7,6 +7,7 @@ mod service;
 mod worker;
 
 use crate::commands::{App, Error};
+pub(super) use lazymidi_transkun::worker::child as transcription_child;
 use library::{msg, Result as NativeResult};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -22,7 +23,6 @@ use std::{
     },
 };
 use tauri::Manager;
-pub(super) use worker::child as transcription_child;
 
 #[derive(Clone, Default, Serialize)]
 pub struct Status {

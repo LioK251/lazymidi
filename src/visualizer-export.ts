@@ -1,32 +1,36 @@
 import {
   AudioSample, AudioSampleSource, BufferTarget, CanvasSource,
-  Output, QUALITY_HIGH, Quality, WebMOutputFormat, canEncodeAudio, canEncodeVideo,
+  Output, Quality, Mp4OutputFormat, WebMOutputFormat, canEncodeAudio, canEncodeVideo,
 } from "mediabunny";
 
-const frameRate = 30;
-const estimatedVideoBitrate = 5_000_000;
-const audioBitrate = 128_000;
-const opusSampleRate = 48_000;
+const frameRate = 60;
+const estimatedVideoBitrate = 4_200_000;
+const audioBitrate = 160_000;
+const audioSampleRate = 48_000;
 const videoOptions = {
   contentHint: "detail",
+  bitrateMode: "variable",
   latencyMode: "quality",
 } as const;
-const videoQuality = {vp9: QUALITY_HIGH, vp8: new Quality({bitrate: 2_400_000})};
+const videoQuality = {avc: new Quality({bitrate: 4_000_000}), vp9: new Quality({bitrate: 3_600_000}), vp8: new Quality({bitrate: 4_200_000})};
 const audioQuality = new Quality({bitrate: audioBitrate});
 const memoryBudget = 384 * 1024 ** 2;
-type OfflineCodec = "vp9" | "vp8";
+type OfflineCodec = keyof typeof videoQuality;
 
-export async function offlineVideoCodec(width: number, height: number, duration: number, sampleRate: number): Promise<OfflineCodec | null> {
+export async function offlineVideoCodec(width: number, height: number, duration: number, sampleRate: number, format = "mp4"): Promise<OfflineCodec | null> {
   const estimatedBytes = duration * (sampleRate * 8 + (estimatedVideoBitrate + audioBitrate) / 4);
   if (!(duration > 0 && width > 0 && height > 0) || estimatedBytes > memoryBudget || width * height * 4 > 32 * 1024 ** 2) return null;
-  if (!await canEncodeAudio("opus", {numberOfChannels: 2, sampleRate: opusSampleRate, quality: audioQuality})) return null;
+  const audio = {numberOfChannels: 2, sampleRate: audioSampleRate, quality: audioQuality};
+  const video = (codec: OfflineCodec) => canEncodeVideo(codec, {width, height, frameRate, ...videoOptions, quality: videoQuality[codec]});
+  if (format === "mp4" && await canEncodeAudio("aac", audio) && await video("avc")) return "avc";
+  if (!await canEncodeAudio("opus", audio)) return null;
   for (const codec of ["vp9", "vp8"] as const) {
-    if (await canEncodeVideo(codec, {width, height, frameRate, ...videoOptions, quality: videoQuality[codec]})) return codec;
+    if (await video(codec)) return codec;
   }
   return null;
 }
 
-export async function renderOfflineWebm({canvas, codec, audio, duration, signal, draw, progress}: {
+export async function renderOfflineVideo({canvas, codec, audio, duration, signal, draw, progress}: {
   canvas: HTMLCanvasElement; codec: OfflineCodec; audio: AudioBuffer; duration: number; signal: AbortSignal;
   draw: (time: number) => void; progress: (percent: number) => void;
 }) {
@@ -37,9 +41,10 @@ export async function renderOfflineWebm({canvas, codec, audio, duration, signal,
   const context = capture.getContext("2d", {alpha: false});
   if (!context) throw new Error("Video canvas could not be created.");
   const target = new BufferTarget();
-  const output = new Output({format: new WebMOutputFormat(), target});
-  const video = new CanvasSource(capture, {codec, ...videoOptions, quality: videoQuality[codec], keyFrameInterval: 4});
-  const sound = new AudioSampleSource({codec: "opus", quality: audioQuality, transform: {sampleRate: opusSampleRate}});
+  const mp4 = codec === "avc";
+  const output = new Output({format: mp4 ? new Mp4OutputFormat() : new WebMOutputFormat(), target});
+  const video = new CanvasSource(capture, {codec, ...videoOptions, quality: videoQuality[codec], keyFrameInterval: 6});
+  const sound = new AudioSampleSource({codec: mp4 ? "aac" : "opus", quality: audioQuality, transform: {sampleRate: audioSampleRate}});
   output.addVideoTrack(video, {frameRate});
   output.addAudioTrack(sound);
   const abort = () => { void output.cancel().catch(() => {}); };
@@ -82,7 +87,7 @@ export async function renderOfflineWebm({canvas, codec, audio, duration, signal,
     await output.finalize();
     signal.throwIfAborted();
     if (!target.buffer) throw new Error("No video was produced.");
-    return new Blob([target.buffer], {type: "video/webm"});
+    return new Blob([target.buffer], {type: mp4 ? "video/mp4" : "video/webm"});
   } finally {
     signal.removeEventListener("abort", abort);
     if (output.state !== "finalized") await output.cancel().catch(() => {});

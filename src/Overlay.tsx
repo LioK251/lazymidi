@@ -1,5 +1,5 @@
 import {useNotice,useNoticeText} from "./notices";
-import {lazy,Suspense,useEffect,useLayoutEffect,useRef,useState} from "react";
+import {lazy,Suspense,useEffect,useLayoutEffect,useMemo,useRef,useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
 import {listen} from "@tauri-apps/api/event";
 import {open} from "@tauri-apps/plugin-dialog";
@@ -128,6 +128,7 @@ export default function Overlay({kind}:{kind:string}) {
     try{const value=await invoke<SheetContent>("generate_sheet",{midiFilename:current.source.midi_filename,settings:{...current.source.settings,...changes},expectedRevision:current.revision??null});setSheet(p=>(value.revision??0)>=(p.revision??0)?value:p);}
     catch(e){restoreScroll.current=null;setError(api.errorText(e));}finally{setBusy(false);}
   }
+  const sheetLines=useMemo(()=>sheet.text?sheet.text.split("\n"):[],[sheet.text]);
   const points=sheet.source?gamePoints(sheet.source.settings):[];
   function changePoint(chord:number,value:number){const updated:Point[]=[...points.filter(p=>p.chord!==chord),{chord,value}].sort((a,b)=>a.chord-b.chord);void regenerate({manual_transpose_points:updated.map(p=>({...p,value:-p.value}))});}
   function removePoint(chord:number){void regenerate({manual_transpose_points:points.filter(p=>p.chord!==chord).map(p=>({...p,value:-p.value}))});}
@@ -169,7 +170,7 @@ export default function Overlay({kind}:{kind:string}) {
     </SheetTools>
     <div className="sheet-scroll" ref={scroll}>{sheet.image?<img alt="Piano sheet" src={sheet.image} style={{width:`${zoom*100}%`}}/>:sheet.text?<SheetText text={sheet.text} colored={colored} centered={centered} zoom={zoom}
       lineContent={manual?(line,i)=>{const match=/^Transpose by:\s*([+-]?\d+)/i.exec(line);const chord=sheet.source?.line_chord_map[i];return match&&chord!=null&&chord>=0?<TransposeValue value={Number(match[1])} chord={chord} disabled={busy} onCommit={value=>changePoint(chord,value)} onError={setError}/>:null;}:undefined}
-      lineAction={manual?i=>{const chord=sheet.source?.line_chord_map[i];const line=sheet.text?.split("\n")[i]??"";if(chord==null||chord<0||!line.trim()||/^<!--/.test(line))return null;const exists=points.some(p=>p.chord===chord);if(/^Transpose by:/i.test(line))return exists?<button className="sheet-point-action" disabled={busy} aria-label={`Remove transpose at chord ${chord}`} onClick={()=>removePoint(chord)}>−</button>:null;return !exists?<button className="sheet-point-action" disabled={busy} aria-label={`Add transpose at chord ${chord}`} onClick={()=>changePoint(chord,inheritedValue(chord))}>+</button>:null;}:undefined}
+      lineAction={manual?i=>{const chord=sheet.source?.line_chord_map[i];const line=sheetLines[i]??"";if(chord==null||chord<0||!line.trim()||/^<!--/.test(line))return null;const exists=points.some(p=>p.chord===chord);if(/^Transpose by:/i.test(line))return exists?<button className="sheet-point-action" disabled={busy} aria-label={`Remove transpose at chord ${chord}`} onClick={()=>removePoint(chord)}>−</button>:null;return !exists?<button className="sheet-point-action" disabled={busy} aria-label={`Add transpose at chord ${chord}`} onClick={()=>changePoint(chord,inheritedValue(chord))}>+</button>:null;}:undefined}
     />:<p className="muted">Open a sheet, or send one from Convert → Sheets.</p>}</div></>}
   </>}{(error||statusError)&&<p role="alert" title={error||statusError||undefined}>{error||statusError}</p>}</div></div>;
 }

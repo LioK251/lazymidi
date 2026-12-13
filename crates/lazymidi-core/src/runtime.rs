@@ -955,6 +955,8 @@ fn run(
     let mut input_barrier = Instant::now();
     let mut qwerty_barrier = input_barrier;
     let mut next_snapshot = Instant::now();
+    let is_smoke_test = std::env::args_os().any(|a| a == "--smoke-test");
+    let mut state_dirty = true;
     let mut rate = 0u32;
     let mut rate_start = Instant::now();
     let mut event_origin;
@@ -1035,6 +1037,7 @@ fn run(
     loop {
         event_origin = None;
         if fault.swap(false, Ordering::AcqRel) {
+            state_dirty = true;
             state.dropped += 1;
             state.error=Some("Input/output overload or failure: transport stopped and generated output released. Enable output again after resolving the cause.".into());
             flush!();
@@ -1062,6 +1065,7 @@ fn run(
             .unwrap_or(Duration::from_millis(10))
             .min(Duration::from_millis(10));
         let mut reply = None;
+        let mut received_msg = true;
         crossbeam_channel::select_biased! {
             recv(commands)->request=>{
                 let Ok(request)=request else{break;};let mut result=Ok(());let mut shutdown=false;
@@ -1149,31 +1153,50 @@ fn run(
                     InputMessage::Midi{source,event,generation,received}=>if received>=input_barrier&&generation==midi_generation.load(Ordering::Acquire)&&(state.settings.input_mode==crate::config::InputMode::Midi||state.settings.both_inputs){state.last_event=Some(event);state.received+=1;if event.kind()==0x90{live_notes.insert((source,event.channel(),event.data1));}else if event.kind()==0x80{live_notes.remove(&(source,event.channel(),event.data1));}
                     if let Some(metrics)=&latency{metrics.record(Stage::MidiQueue,received.elapsed());}event_origin=Some((source,received));
                     if !state.settings.profile().routes.iter().any(|r|r.source==source&&matches!(r.destination,Destination::Recorder(_))){sequencer.record(event,received);}dispatch!(engine.process(source,event,state.settings.profile(),state.qwerty_enabled,state.paused||received<qwerty_barrier));},
-                    InputMessage::Analog{values,generation,received,sample_started}=>if received>=input_barrier&&state.analog_enabled&&generation==analog_generation.load(Ordering::Acquire){if let Some(metrics)=&latency{metrics.record(Stage::AnalogQueue,received.elapsed());}event_origin=Some((Source::Analog,sample_started));for event in analog.process(&values,&state.settings.profile().analog,state.settings.aftertouch,received){let source=Source::Analog;state.last_event=Some(event);state.received+=1;if event.kind()==0x90{live_notes.insert((source,event.channel(),event.data1));}else if event.kind()==0x80{live_notes.remove(&(source,event.channel(),event.data1));}
+                    InputMessage::Analog{values,generation,received,sample_started}=>if received>=input_barrier&&state.analog_enabled&&generation==analog_generation.load(Ordering::Acquire){if let Some(metrics)=&latency{metrics.record(Stage::AnalogQueue,received.elapsed());}event_origin=Some((Source::Analog,sample_started));for event in analog.process_with_revision(&values,&state.settings.profile().analog,Some(state.revision),state.settings.aftertouch,received){let source=Source::Analog;state.last_event=Some(event);state.received+=1;if event.kind()==0x90{live_notes.insert((source,event.channel(),event.data1));}else if event.kind()==0x80{live_notes.remove(&(source,event.channel(),event.data1));}
                     if !state.settings.profile().routes.iter().any(|r|r.source==Source::Analog&&matches!(r.destination,Destination::Recorder(_))){sequencer.record(event,received);}dispatch!(engine.process(Source::Analog,event,state.settings.profile(),state.qwerty_enabled,state.paused||received<qwerty_barrier));}},
                 }}
             },
-            default(wait)=>{}
+            default(wait)=>{ received_msg = false; }
+        }
+        if received_msg {
+            state_dirty = true;
         }
         if Instant::now() >= next_snapshot || reply.is_some() {
             if state.project != sequencer.project {
                 state.revision += 1;
+                state.project = sequencer.project.clone();
+                state_dirty = true;
             }
-            state.project = sequencer.project.clone();
-            state.project_dirty = sequencer.dirty;
-            state.playing = sequencer.playing;
-            state.recording = sequencer.recording;
-            state.armed_track = sequencer.armed;
-            state.cursor = sequencer.cursor;
+            if state.project_dirty != sequencer.dirty
+                || state.playing != sequencer.playing
+                || state.recording != sequencer.recording
+                || state.armed_track != sequencer.armed
+                || state.cursor != sequencer.cursor
+            {
+                state.project_dirty = sequencer.dirty;
+                state.playing = sequencer.playing;
+                state.recording = sequencer.recording;
+                state.armed_track = sequencer.armed;
+                state.cursor = sequencer.cursor;
+                state_dirty = true;
+            }
             let mut activity: HashSet<_> = engine.active_notes().into_iter().collect();
             activity.extend(live_notes.iter().copied());
-            state.active_notes = activity.into_iter().collect();
-            state.active_notes.sort_by_key(|(_, c, n)| (*c, *n));
-            if !cfg!(test) && !std::env::args_os().any(|a| a == "--smoke-test") {
-                let _ = presence_tx.try_send(crate::presence::Presence::from_snapshot(&state));
+            let mut active_notes: Vec<_> = activity.into_iter().collect();
+            active_notes.sort_by_key(|(_, c, n)| (*c, *n));
+            if state.active_notes != active_notes {
+                state.active_notes = active_notes;
+                state_dirty = true;
             }
-            state.state_sequence += 1;
-            *shared.write().unwrap_or_else(|e| e.into_inner()) = state.clone();
+            if state_dirty || reply.is_some() {
+                if !cfg!(test) && !is_smoke_test {
+                    let _ = presence_tx.try_send(crate::presence::Presence::from_snapshot(&state));
+                }
+                state.state_sequence += 1;
+                *shared.write().unwrap_or_else(|e| e.into_inner()) = state.clone();
+                state_dirty = false;
+            }
             next_snapshot = Instant::now() + Duration::from_millis(34);
         }
         if let Some((tx, result)) = reply {

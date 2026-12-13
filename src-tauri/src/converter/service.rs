@@ -309,7 +309,7 @@ impl Native {
         match (method, route) {
             ("GET", "/api/health") => Ok(json!({"status":"ok","message":"Native converter ready"})),
             ("GET", "/api/settings") => lib()?.settings(),
-            ("POST", "/api/settings") => lib()?.save_settings(body),
+            ("POST", "/api/settings") => lib()?.update_settings(body),
             ("GET", "/api/midi-files") => lib()?.list(),
             ("GET", "/api/history") => lib()?.history(
                 query
@@ -354,7 +354,7 @@ impl Native {
                         .get("rhythm")
                         .map(|v| v.as_str().ok_or("Invalid rhythm detail."))
                         .transpose()?
-                        .unwrap_or("normal");
+                        .unwrap_or("clean");
                     let score = lazymidi_core::piano_sheet::generate(
                         &read_limited(&path, 8 * 1024 * 1024)?,
                         name,

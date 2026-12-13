@@ -52,6 +52,102 @@ pub(super) fn assign_hands(
             hand.insert(centers[1].0, usize::from(centers[0].1 > centers[1].1));
         }
     }
+    if hand.is_empty() && selection.len() == 1 && tracks[selection[0]].piano {
+        // Dynamic continuity- and span-aware hand separation anchored around `split`.
+        let mut order: Vec<usize> = (0..notes.len()).collect();
+        order.sort_by(|&a, &b| {
+            notes[a]
+                .start
+                .total_cmp(&notes[b].start)
+                .then(notes[a].pitch.cmp(&notes[b].pitch))
+        });
+        let split_f = f64::from(split);
+        let mut lh_center = (split_f - 12.0).max(36.0);
+        let mut rh_center = (split_f + 7.0).min(84.0);
+        let mut lh_time = -10.0_f64;
+        let mut rh_time = -10.0_f64;
+        let mut i = 0;
+        while i < order.len() {
+            let t0 = notes[order[i]].start;
+            let mut j = i + 1;
+            while j < order.len() && notes[order[j]].start - t0 <= 0.08 {
+                j += 1;
+            }
+            let chord = &order[i..j];
+            let dt_l = (t0 - lh_time).max(0.0);
+            let dt_r = (t0 - rh_time).max(0.0);
+            let mut best_k = 0;
+            let mut best_cost = f64::INFINITY;
+            for k in 0..=chord.len() {
+                let mut cost = 0.0;
+                if k > 0 {
+                    let lo = f64::from(notes[chord[0]].pitch);
+                    let hi = f64::from(notes[chord[k - 1]].pitch);
+                    let span = hi - lo;
+                    if span > 12.0 {
+                        cost += (span - 12.0) * 6.0;
+                    }
+                    let mid = (lo + hi) * 0.5;
+                    cost += (mid - lh_center).abs() * 0.45 * (-dt_l / 2.0).exp();
+                    if chord.len() == 1 && dt_l <= 0.35 && (mid - lh_center).abs() <= 7.0 {
+                        cost -= 2.8;
+                    }
+                    if dt_r <= 0.75 && hi > rh_center + 2.0 {
+                        cost += (hi - rh_center) * 1.4;
+                    }
+                    if hi > split_f + 7.0 {
+                        cost += (hi - (split_f + 7.0)) * 2.5;
+                    } else if hi >= split_f {
+                        cost += (hi - split_f) * 0.55;
+                    }
+                }
+                if k < chord.len() {
+                    let lo = f64::from(notes[chord[k]].pitch);
+                    let hi = f64::from(notes[chord[chord.len() - 1]].pitch);
+                    let span = hi - lo;
+                    if span > 12.0 {
+                        cost += (span - 12.0) * 6.0;
+                    }
+                    let mid = (lo + hi) * 0.5;
+                    cost += (mid - rh_center).abs() * 0.45 * (-dt_r / 2.0).exp();
+                    if chord.len() == 1 && dt_r <= 0.35 && (mid - rh_center).abs() <= 7.0 {
+                        cost -= 2.8;
+                    }
+                    if dt_l <= 0.75 && lo < lh_center - 2.0 {
+                        cost += (lh_center - lo) * 1.4;
+                    }
+                    if lo < split_f - 7.0 {
+                        cost += ((split_f - 7.0) - lo) * 2.5;
+                    } else if lo < split_f {
+                        cost += (split_f - lo) * 0.55;
+                    }
+                }
+                if cost < best_cost {
+                    best_cost = cost;
+                    best_k = k;
+                }
+            }
+            for (pos, &idx) in chord.iter().enumerate() {
+                notes[idx].hand = usize::from(pos < best_k);
+            }
+            if best_k > 0 {
+                let mid = (f64::from(notes[chord[0]].pitch)
+                    + f64::from(notes[chord[best_k - 1]].pitch))
+                    * 0.5;
+                lh_center = lh_center * 0.7 + mid * 0.3;
+                lh_time = t0;
+            }
+            if best_k < chord.len() {
+                let mid = (f64::from(notes[chord[best_k]].pitch)
+                    + f64::from(notes[chord[chord.len() - 1]].pitch))
+                    * 0.5;
+                rh_center = rh_center * 0.7 + mid * 0.3;
+                rh_time = t0;
+            }
+            i = j;
+        }
+        return false;
+    }
     for note in notes {
         note.hand = hand
             .get(&note.track)
@@ -130,13 +226,13 @@ pub(super) fn fit_performance(
         .fold(f64::INFINITY, f64::min);
     let fitted: Vec<_> = gaps.iter().map(|g| error(g / quarter * 4.)).collect();
     if original < 0.15
-        || (fitted.iter().filter(|&&v| v < 0.2).count() as f64) < fitted.len() as f64 * 0.85
+        || (fitted.iter().filter(|&&v| v < 0.24).count() as f64) < fitted.len() as f64 * 0.72
     {
         return None;
     }
     let fitted_med = median(fitted);
-    if fitted_med > 0.08
-        || fitted_med >= median(gaps.iter().map(|g| error(g * 4.)).collect()) * 0.65
+    if fitted_med > 0.14
+        || fitted_med >= median(gaps.iter().map(|g| error(g * 4.)).collect()) * 0.75
     {
         return None;
     }
@@ -292,6 +388,65 @@ pub(super) fn quantize(
         let mut iter = attacks.into_iter().peekable();
         while let Some((start, notes)) = iter.next() {
             let next = iter.peek().map(|(t, _)| *t);
+            let clean_mode = detail <= 2;
+            let max_pitch = notes.iter().map(|(n, _)| n.pitch).max().unwrap_or(0);
+            if clean_mode {
+                // Human-readable engraving: keep each hand homophonic (one clean chord per attack)
+                // and clip sustain/legato overlaps to the next attack, preserving only true bass pedal notes.
+                let base_step = DIV / notes.first().map_or(detail, |&(_, d)| d);
+                let mut main_pitches = Vec::new();
+                let mut main_end = start + base_step;
+                let mut pedal_pitches = Vec::new();
+                let mut pedal_end = start + base_step;
+                let mut all_short = true;
+                for (note, divisor) in notes {
+                    let raw_end = ((note.end * f64::from(divisor)).round_ties_even() as i32
+                        * (DIV / divisor))
+                        .max(start + DIV / divisor);
+                    let is_bass_pedal = next.is_some_and(|t| {
+                        raw_end >= t + DIV * 2 && max_pitch.saturating_sub(note.pitch) >= 7
+                    });
+                    if is_bass_pedal {
+                        pedal_pitches.push(note.pitch);
+                        pedal_end = pedal_end.max(raw_end);
+                    } else {
+                        let clipped = next.map_or(raw_end, |t| raw_end.min(t));
+                        let snapped = next
+                            .filter(|&t| t - start <= DIV * 2 && raw_end + DIV / 2 >= t)
+                            .unwrap_or(clipped)
+                            .max(start + DIV / divisor);
+                        let short = next.is_some_and(|t| {
+                            snapped == t
+                                && (note.end - note.start) * f64::from(DIV)
+                                    < f64::from(t - start) * 0.45
+                        });
+                        main_pitches.push(note.pitch);
+                        main_end = main_end.max(snapped);
+                        all_short &= short;
+                    }
+                }
+                if !main_pitches.is_empty() {
+                    let slot = result.entry((start, main_end)).or_insert_with(|| Slot {
+                        start,
+                        end: main_end,
+                        pitches: Vec::new(),
+                        short: true,
+                    });
+                    slot.pitches.extend(main_pitches);
+                    slot.short &= all_short;
+                }
+                if !pedal_pitches.is_empty() {
+                    let slot = result.entry((start, pedal_end)).or_insert_with(|| Slot {
+                        start,
+                        end: pedal_end,
+                        pitches: Vec::new(),
+                        short: false,
+                    });
+                    slot.pitches.extend(pedal_pitches);
+                    slot.short = false;
+                }
+                continue;
+            }
             for (note, divisor) in notes {
                 let mut end = ((note.end * f64::from(divisor)).round_ties_even() as i32
                     * (DIV / divisor))
@@ -299,8 +454,8 @@ pub(super) fn quantize(
                 let mut short = false;
                 if let Some(next) = next.filter(|&t| {
                     performance
-                        && t - start <= DIV
-                        && note.end <= f64::from(t) / f64::from(DIV) + 0.12
+                        && t - start <= DIV * 2
+                        && note.end <= f64::from(t) / f64::from(DIV) + 0.25
                 }) {
                     end = next;
                     short =

@@ -3,6 +3,7 @@
 mod decode;
 mod features;
 mod wav;
+pub mod worker;
 
 use decode::Stitcher;
 use features::FrontEnd;
@@ -48,6 +49,24 @@ fn load_library(path: &Path) -> Result<()> {
             return Err("Switch ONNX Runtime libraries in a fresh transcription worker.".into());
         }
     } else {
+        // Reject a bad runtime before ort can recursively initialize its API on a loader error.
+        #[cfg(target_os = "macos")]
+        let _runtime = {
+            use sha2::{Digest, Sha256};
+            let expected = if cfg!(target_arch = "aarch64") {
+                "299e5a2c6ea00531ecd6bf3217e23798c1fcba1698bb386d313c8e16d7317d60"
+            } else {
+                "8c9c78de65ea3786f987c0d980e9c1b13a3a5fbc6b3e2965ba05b450e6e4c054"
+            };
+            let mut hash = Sha256::new();
+            std::io::copy(&mut fs::File::open(&path)?, &mut hash)?;
+            if format!("{:x}", hash.finalize()) != expected {
+                return Err("ONNX Runtime checksum mismatch. Run audio setup again.".into());
+            }
+            // SAFETY: Only the pinned Microsoft runtime for this architecture can reach dlopen.
+            unsafe { libloading::Library::new(&path) }
+                .map_err(|e| format!("macOS could not load ONNX Runtime: {e}"))?
+        };
         ort::init_from(&path)?
             .with_name("LazyMIDI Transkun")
             .commit();

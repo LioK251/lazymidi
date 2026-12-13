@@ -217,8 +217,8 @@ pub fn generate(
     if !(21..=108).contains(&split) {
         return Err("Staff split must be a piano note from 21 to 108.".into());
     }
-    if !matches!(rhythm, "normal" | "fine") {
-        return Err("Choose normal or fine rhythm detail.".into());
+    if !matches!(rhythm, "clean" | "normal" | "fine") {
+        return Err("Choose clean, normal or fine rhythm detail.".into());
     }
     if bytes.len() > 8 * 1024 * 1024 {
         return Err("Piano notation supports MIDI files up to 8 MiB.".into());
@@ -239,7 +239,11 @@ pub fn generate(
         return Err("This score is too large. Select fewer tracks or a shorter MIDI (up to 20,000 notes / 8,000 beats).".into());
     }
     let can_split_chords = rhythm::assign_hands(&mut notes, &tracks, &indices, split);
-    let detail = if rhythm == "fine" { 8 } else { 4 };
+    let detail = match rhythm {
+        "clean" => 2,
+        "fine" => 8,
+        _ => 4,
+    };
     let mut performance = rhythm::fit_performance(&mut notes, &changes, detail);
     let mut marks = BTreeMap::<i32, Change>::new();
     for (tick, change) in changes {

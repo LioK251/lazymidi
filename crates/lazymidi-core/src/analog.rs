@@ -71,6 +71,7 @@ struct KeyState {
 pub struct AnalogProcessor {
     keys: HashMap<u16, KeyState>,
     preset: Option<AnalogPreset>,
+    preset_revision: Option<u64>,
     bindings: HashMap<u16, Vec<(u8, u8)>>,
 }
 impl AnalogProcessor {
@@ -93,8 +94,22 @@ impl AnalogProcessor {
         aftertouch: bool,
         now: Instant,
     ) -> Vec<MidiEvent> {
+        self.process_with_revision(values, preset, None, aftertouch, now)
+    }
+    pub fn process_with_revision(
+        &mut self,
+        values: &[f32; 256],
+        preset: &AnalogPreset,
+        preset_revision: Option<u64>,
+        aftertouch: bool,
+        now: Instant,
+    ) -> Vec<MidiEvent> {
         let mut events = Vec::new();
-        if self.preset.as_ref() != Some(preset) {
+        let needs_rebuild = match preset_revision {
+            Some(rev) => self.preset_revision != Some(rev),
+            None => self.preset.as_ref() != Some(preset),
+        };
+        if needs_rebuild {
             self.bindings.clear();
             for (&channel, pairs) in &preset.keymapping {
                 for &(hid, note) in pairs {
@@ -102,9 +117,12 @@ impl AnalogProcessor {
                 }
             }
             self.preset = Some(preset.clone());
+            self.preset_revision = preset_revision;
         }
         for (&hid, pairs) in &self.bindings {
-            let depth = values[hid as usize];
+            let Some(&depth) = values.get(usize::from(hid)) else {
+                continue;
+            };
             if !depth.is_finite() || !(0.0..=1.0).contains(&depth) {
                 continue;
             }

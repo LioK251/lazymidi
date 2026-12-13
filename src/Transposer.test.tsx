@@ -8,7 +8,7 @@ afterEach(cleanup);
 it("tracks game state without manual sync or resume controls on the main page",()=>{
   const state=api.initialState();
   const send=vi.fn();
-  render(<Transposer state={state} profile={state.settings.profiles[0]} edit={vi.fn()} send={send} apply={vi.fn()} discard={vi.fn()} dirty={false} busy={false}/>);
+  render(<Transposer state={state} profile={state.settings.profiles[0]} save={vi.fn()} send={send} busy={false}/>);
   expect(screen.queryByRole("button",{name:"Sync current value"})).toBeNull();
   expect(screen.queryByRole("button",{name:"Resume"})).toBeNull();
   expect(screen.queryByLabelText("Current game value")).toBeNull();

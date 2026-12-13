@@ -33,7 +33,7 @@ export default function PianoSheet({content,revision,zoom,busy,active=true,onZoo
   const [split,setSplit]=useState(String(content.split));
   const [rhythm,setRhythm]=useState(content.rhythm);
   const midi=useMemo(()=>new Midi(Uint8Array.from(atob(content.midi_base64),c=>c.charCodeAt(0))),[content.midi_base64]);
-  const timeline=useMemo(()=>({midi,timing:content.timing??[],times:content.timing?.map(point=>point.time)??[]}),[midi,content.timing]);
+  const timeline=useMemo(()=>({midi,timing:content.timing??[],times:content.timing?.map(point=>point.time)??[],beats:content.timing?.map(point=>point.beat)??[]}),[midi,content.timing]);
   const timelineRef=useRef(timeline);timelineRef.current=timeline;
 
   function updateCursor(time:number){
@@ -104,10 +104,10 @@ export default function PianoSheet({content,revision,zoom,busy,active=true,onZoo
       if(!timestamp)return;
       beat=timestamp.RealValue*4;
     }
-    const {midi,timing}=timelineRef.current;
+    const {midi,timing,beats}=timelineRef.current;
     let time=midi.header.ticksToSeconds(beat*midi.header.ppq);
     if(timing.length>1){
-      const index=Math.min(scorePosition(timing.map(point=>point.beat),beat),timing.length-2),a=timing[index],b=timing[index+1];
+      const index=Math.min(scorePosition(beats,beat),timing.length-2),a=timing[index],b=timing[index+1];
       time=a.time+(beat-a.beat)/(b.beat-a.beat)*(b.time-a.time);
     }
     if(!Number.isFinite(time))return;
@@ -182,15 +182,22 @@ export default function PianoSheet({content,revision,zoom,busy,active=true,onZoo
       if(data?.type==="converter-settings-save"){
         const changed=Object.fromEntries(Object.entries(data.settings??{}).filter(([key])=>visualizerSetting(key)));
         settings.current={...settings.current,...changed};
-        void converterRequest<Values>("/api/settings").then(latest=>converterRequest("/api/settings",{...latest,...changed})).catch(e=>onError(api.errorText(e)));
+        if(typeof changed.visualizer_soundfont==="string")void emit("visualizer-soundfont-changed",changed.visualizer_soundfont).catch(()=>{});
+        void converterRequest("/api/settings",changed).catch(e=>onError(api.errorText(e)));
       }
     };
     const visibility=()=>sendVisibility();
     const playerWindow=frame.current?.contentWindow as (Window&{setVisualizerActive?:(visible:boolean)=>void})|null;
     const stop=()=>{playerWindow?.setVisualizerActive?.(false);playerWindow?.postMessage({type:"converter-visibility",visible:false},location.origin);};
     window.addEventListener("message",handle);document.addEventListener("visibilitychange",visibility);window.addEventListener("beforeunload",stop);
+    let stopSoundFont=()=>{};
+    void listen<string>("visualizer-soundfont-changed",e=>{
+      if(disposed||typeof e.payload!=="string"||settings.current.visualizer_soundfont===e.payload)return;
+      settings.current={...settings.current,visualizer_soundfont:e.payload};
+      send({type:"converter-appearance",settings:settings.current});
+    }).then(f=>{if(disposed)f();else stopSoundFont=f;}).catch(()=>{});
     void listen<boolean>("sheet-visibility",e=>{windowVisible.current=e.payload;sendVisibility();}).then(f=>{if(disposed)f();else stopVisibility=f;});
-    return()=>{disposed=true;stop();stopVisibility();window.removeEventListener("message",handle);document.removeEventListener("visibilitychange",visibility);window.removeEventListener("beforeunload",stop);};
+    return()=>{disposed=true;stop();stopVisibility();stopSoundFont();window.removeEventListener("message",handle);document.removeEventListener("visibilitychange",visibility);window.removeEventListener("beforeunload",stop);};
   },[]);
 
   async function exportScore(print:boolean){
@@ -215,7 +222,7 @@ export default function PianoSheet({content,revision,zoom,busy,active=true,onZoo
           <input type="checkbox" checked={tracks.includes(track.id)} onChange={e=>setTracks(v=>e.target.checked?[...v,track.id]:v.filter(t=>t!==track.id))}/>{track.name}
         </label>)}</fieldset>
         <label>Staff split (C4 = 60)<input aria-label="Staff split" type="number" min="21" max="108" value={split} onChange={e=>setSplit(e.target.value)}/></label>
-        <label>Rhythm<select value={rhythm} onChange={e=>setRhythm(e.target.value as "normal"|"fine")}><option value="normal">Standard (sixteenths)</option><option value="fine">Detailed (thirty-seconds)</option></select></label>
+        <label>Rhythm<select value={rhythm} onChange={e=>setRhythm(e.target.value as "clean"|"normal"|"fine")}><option value="clean">Clean (eighths)</option><option value="normal">Standard (sixteenths)</option><option value="fine">Detailed (thirty-seconds)</option></select></label>
         {content.estimated_tempo&&<p className="help">Score rhythm estimated at {content.estimated_tempo} BPM. Playback keeps the original performance.</p>}
         <button disabled={busy||!tracks.length||!split.trim()||!Number.isInteger(+split)||+split<21||+split>108} onClick={e=>{onGenerate({track_ids:tracks,split:+split,rhythm});e.currentTarget.closest("details")!.open=false;}}>Apply to score</button>
       </div></details>

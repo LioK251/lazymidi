@@ -9,7 +9,7 @@ use std::{
 };
 use tauri::{Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
-static GEOMETRY_SAVE: Mutex<()> = Mutex::new(());
+static GEOMETRY_CACHE: Mutex<Option<(PathBuf, BTreeMap<String, Geometry>)>> = Mutex::new(None);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Geometry {
@@ -98,7 +98,10 @@ fn watch_video_downloads(window: &tauri::WebviewWindow) -> tauri::Result<()> {
                 }
                 let mut mime = PWSTR::null();
                 download.MimeType(&mut mime)?;
-                if take_pwstr(mime).split(';').next() != Some("video/webm") {
+                if !matches!(
+                    take_pwstr(mime).split(';').next(),
+                    Some("video/webm" | "video/mp4")
+                ) {
                     return Ok(());
                 }
                 let app = app.clone();
@@ -179,6 +182,7 @@ pub async fn open_overlay(app: tauri::AppHandle, kind: String) -> Result<(), Err
     )
     .title(format!("lazymidi · {kind}"))
     .decorations(cfg!(target_os = "macos"))
+    .resizable(true)
     .inner_size(size.0, size.1)
     .min_inner_size(minimum.0, minimum.1)
     .always_on_top(kind != "visualizer")
@@ -250,9 +254,12 @@ pub fn save_geometry(window: &tauri::Window) {
         if size.width == 0 || size.height == 0 {
             return;
         }
-        let _guard = GEOMETRY_SAVE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut cache = GEOMETRY_CACHE.lock().unwrap_or_else(|e| e.into_inner());
         let path = geometry_path(window.app_handle());
-        let mut saved = load_geometry(&path);
+        if cache.as_ref().map(|(p, _)| p) != Some(&path) {
+            *cache = Some((path.clone(), load_geometry(&path)));
+        }
+        let saved = &mut cache.as_mut().unwrap().1;
         let mut geometry = if maximized {
             let Some(previous) = saved.get(window.label()) else {
                 return;
@@ -273,7 +280,7 @@ pub fn save_geometry(window: &tauri::Window) {
             return;
         }
         saved.insert(window.label().into(), geometry);
-        let _ = lazymidi_core::config::atomic_save(&path, &saved);
+        let _ = lazymidi_core::config::atomic_save(&path, saved);
     }
 }
 pub fn save_all(app: &tauri::AppHandle) {

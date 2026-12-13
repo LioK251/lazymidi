@@ -36,10 +36,10 @@ describe("lazymidi interface", () => {
     expect(screen.queryByRole("button",{name:"Open Transposer"})).toBeNull();
     fireEvent.click(screen.getByRole("tab",{name:"Transposer"}));
     fireEvent.click(screen.getByRole("button",{name:"Down: Unassigned"}));
-    fireEvent.keyDown(screen.getByRole("button",{name:"Press a key…"}),{code:"ArrowDown"});
+    await act(async()=>{fireEvent.keyDown(screen.getByRole("button",{name:"Press a key…"}),{code:"ArrowDown"});});
     expect(screen.getByRole("button",{name:"Down: Down Arrow"})).toBeTruthy();
     fireEvent.click(screen.getByRole("button",{name:"Record Next shortcut"}));
-    fireEvent.keyDown(screen.getByRole("button",{name:"Record Next shortcut"}),{code:"F9",ctrlKey:true,shiftKey:true});
+    await act(async()=>{fireEvent.keyDown(screen.getByRole("button",{name:"Record Next shortcut"}),{code:"F9",ctrlKey:true,shiftKey:true});});
     expect((screen.getByRole("textbox",{name:"Next"}) as HTMLInputElement).value).toBe("Ctrl+Shift+F9");
     fireEvent.click(screen.getByRole("button",{name:"Up: Unassigned"}));
     fireEvent.blur(screen.getByRole("button",{name:"Press a key…"}));
@@ -85,7 +85,7 @@ describe("lazymidi interface", () => {
     expect(command.mock.calls.some(([c])=>c.type==="transpose"&&["next","previous","arm"].includes(String(c.action)))).toBe(false);
     fireEvent.change(screen.getByLabelText("Sequence"),{target:{value:"0 51"}});
     expect(screen.getByRole("alert").textContent).toContain("−50 to 50");
-    expect((screen.getByRole("button",{name:"Apply"}) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole("button",{name:"Apply"})).toBeNull();
   });
   it("offers 1000 Hz analog polling and saves it without changing the profile", async () => {
     const initial = api.initialState();

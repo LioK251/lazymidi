@@ -248,7 +248,20 @@ pub(super) fn run(command: &mut Command, cancel: &AtomicBool, timeout: Duration)
             });
         }
         if start.elapsed() > timeout {
-            return Err("Tool timed out.".into());
+            let name = Path::new(command.get_program())
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("Converter tool");
+            let step = match command.get_args().next().and_then(|a| a.to_str()) {
+                Some("--transkun-probe") => "ONNX Runtime model check",
+                Some("-tf") => "ONNX Runtime archive check",
+                Some("--version") => "version check",
+                _ => "conversion",
+            };
+            return Err(format!(
+                "{name} {step} timed out after {} seconds. Retry this step.",
+                timeout.as_secs()
+            ));
         }
         std::thread::sleep(Duration::from_millis(25));
     }
@@ -602,7 +615,19 @@ pub(super) fn worker_command(
     model: &Path,
     device: &str,
 ) -> Result<Command> {
-    let mut cmd = Command::new(std::env::current_exe().map_err(msg)?);
+    let executable = std::env::current_exe().map_err(msg)?;
+    #[cfg(target_os = "macos")]
+    let executable = if executable.ends_with("Contents/MacOS/lazymidi") {
+        executable
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("Helpers/lazymidi-transcriber")
+    } else {
+        executable
+    };
+    let mut cmd = Command::new(executable);
     cmd.arg(flag).arg(lib).arg(model).arg(device);
     let variable = if cfg!(windows) {
         "PATH"

@@ -91,7 +91,7 @@ it("saves the compute preference immediately, restores it, and keeps draft forma
   vi.mocked(invoke).mockImplementation(async(command,args)=>{
     if(command==="converter_status")return nativeStatus(["cpu","cuda"]);
     const a=args as {path?:string;body?:Record<string,unknown>};
-    if(a?.path==="/api/settings"){if(a.body)saved=a.body;return saved;}
+    if(a?.path==="/api/settings"){if(a.body)saved={...saved,...a.body};return saved;}
     return original(command,args);
   });
   const first=render(<Converter active onError={vi.fn()}/>);await waitForConverter();
@@ -317,7 +317,7 @@ it("saves Always open Float immediately without saving draft formatting, and res
   let saved:Record<string,unknown>={quantize:35,visualizer_style:"neon"};
   vi.mocked(invoke).mockImplementation(async(command,args)=>{
     const a=args as {path?:string;body?:Record<string,unknown>};
-    if(a?.path==="/api/settings"){if(a.body)saved=a.body;return saved;}
+    if(a?.path==="/api/settings"){if(a.body)saved={...saved,...a.body};return saved;}
     return original(command,args);
   });
   const view=render(<Converter active onError={vi.fn()}/>);

@@ -165,6 +165,7 @@ impl Engine {
                 output.extend(self.release(&owner));
                 continue;
             }
+            let mut qwerty_binding = None;
             let held = match &route.destination {
                 Destination::Qwerty => {
                     if pedal {
@@ -194,6 +195,7 @@ impl Engine {
                         else {
                             continue;
                         };
+                        qwerty_binding = Some(binding);
                         Held::Key(binding.hid)
                     }
                 }
@@ -228,11 +230,7 @@ impl Engine {
                         if pedal {
                             output.push(OutputAction::Key { hid, down: true });
                         } else {
-                            let binding = profile
-                                .qwerty
-                                .iter()
-                                .find(|b| b.channel == mapped.channel() && b.note == mapped.data1)
-                                .expect("binding selected above");
+                            let binding = qwerty_binding.expect("binding selected above");
                             if profile.visual_pianos || !binding.modifiers.is_empty() {
                                 output.push(OutputAction::Chord {
                                     hid,

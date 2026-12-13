@@ -1,5 +1,5 @@
 import {useNotice} from "./notices";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Profile, Snapshot } from "./backend";
 
 const names = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
@@ -58,6 +58,8 @@ export const codeToHid = (code: string): number | null => {
 };
 const notes = Array.from({ length: 88 }, (_, i) => i + 21);
 const whites = notes.filter((n) => !black(n));
+const whiteIndexBefore = new Map(notes.map((note) => [note, whites.filter((n) => n < note).length]));
+const shiftedLabels: Record<string, string> = { "1": "!", "2": "@", "4": "$", "5": "%", "6": "^", "8": "*", "9": "(" };
 
 export default function Piano88({
   profile,
@@ -139,6 +141,32 @@ export default function Piano88({
     });
     setMessage(`${noteName(selected)} unassigned in your draft.`);
   }
+  const mappedByNote = useMemo(() => {
+    const map = new Map<number, string[]>();
+    if (direction === "analog") {
+      for (const [h, n] of profile.analog.keymapping[String(channel)] ?? []) {
+        let list = map.get(n);
+        if (!list) { list = []; map.set(n, list); }
+        list.push(label(h));
+      }
+    } else {
+      for (const b of profile.qwerty) {
+        if (b.channel !== channel) continue;
+        let list = map.get(b.note);
+        if (!list) { list = []; map.set(b.note, list); }
+        const text = `${b.modifiers?.includes(224) ? "^" : ""}${b.modifiers?.includes(225) ? (shiftedLabels[label(b.hid)] ?? label(b.hid)) : label(b.hid).toLowerCase()}`;
+        list.push(text);
+      }
+    }
+    const joined = new Map<number, string>();
+    for (const [n, list] of map) joined.set(n, list.join(" / "));
+    return joined;
+  }, [direction, channel, profile.analog.keymapping, profile.qwerty]);
+  const activeOnChannel = useMemo(() => {
+    const set = new Set<number>();
+    for (const [, c, n] of active) if (c === channel) set.add(n);
+    return set;
+  }, [active, channel]);
   return (
     <section className="piano-panel" aria-label="88-key piano mapping">
       <div className="piano-heading">
@@ -170,21 +198,9 @@ export default function Piano88({
       <div className="piano" role="group" aria-label="Piano notes A0 to C8">
         {notes.map((note) => {
           const isBlack = black(note);
-          const index = whites.filter((n) => n < note).length;
-          const mapped =
-            direction === "analog"
-              ? profile.analog.keymapping[String(channel)]
-                  ?.filter(([, n]) => n === note)
-                  .map(([h]) => label(h))
-                  .join(" / ")
-              : profile.qwerty
-                  .filter((b) => b.channel === channel && b.note === note)
-                  .map(
-                    (b) =>
-                      `${b.modifiers?.includes(224) ? "^" : ""}${b.modifiers?.includes(225) ? (({ "1": "!", "2": "@", "4": "$", "5": "%", "6": "^", "8": "*", "9": "(" } as Record<string, string>)[label(b.hid)] ?? label(b.hid)) : label(b.hid).toLowerCase()}`,
-                  )
-                  .join(" / ");
-          const lit = active.some(([, c, n]) => c === channel && n === note);
+          const index = whiteIndexBefore.get(note)!;
+          const mapped = mappedByNote.get(note);
+          const lit = activeOnChannel.has(note);
           const left = isBlack
             ? ((index - 0.32) / 52) * 100
             : (index / 52) * 100;

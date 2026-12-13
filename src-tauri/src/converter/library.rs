@@ -348,7 +348,16 @@ impl Library {
         v.as_object_mut().unwrap().remove("visualizer_hands");
         Ok(v)
     }
-    pub fn save_settings(&self, v: Value) -> Result<Value> {
+    // Merge while the service holds the library lock across both the read and the write.
+    pub fn update_settings(&self, changes: Value) -> Result<Value> {
+        let Value::Object(changes) = changes else {
+            return Err("Invalid converter settings.".into());
+        };
+        let mut current = self.settings()?;
+        current.as_object_mut().unwrap().extend(changes);
+        self.save_settings(current)
+    }
+    fn save_settings(&self, v: Value) -> Result<Value> {
         store_json(&self.data.join("settings.json"), &valid_settings(v)?)?;
         Ok(json!({"status":"success","message":"Settings saved"}))
     }
@@ -1008,6 +1017,28 @@ mod tests {
         assert_eq!(fs::read(piano).unwrap(), b"original music");
         assert_eq!(fs::read(sheet).unwrap(), b"new sheet");
         assert_eq!(fs::read(staged_sheet).unwrap(), b"original sheet");
+    }
+    #[test]
+    fn settings_from_different_windows_survive_reopening() {
+        let temp = tempfile::tempdir().unwrap();
+        let open = || Library::open(temp.path().to_owned()).unwrap();
+        let lib = open();
+        lib.update_settings(json!({"hand_left_color":"#12abcd","visualizer_particles":false}))
+            .unwrap();
+        lib.update_settings(json!({"quantize":80})).unwrap();
+        lib.update_settings(json!({"visualizer_scenes":{"classic":{"sheet":true}}}))
+            .unwrap();
+        lib.update_settings(json!({"visualizer_soundfont":"builtin"}))
+            .unwrap();
+        assert!(lib.update_settings(json!({"visualizer_speed":0})).is_err());
+        drop(lib);
+        let saved = open().settings().unwrap();
+        assert_eq!(saved["hand_left_color"], "#12abcd");
+        assert_eq!(saved["visualizer_particles"], false);
+        assert_eq!(saved["visualizer_scenes"]["classic"]["sheet"], true);
+        assert_eq!(saved["quantize"], 80);
+        assert_eq!(saved["visualizer_soundfont"], "builtin");
+        assert!(saved.get("visualizer_speed").is_none());
     }
     #[test]
     fn recovery_keeps_last_valid_data_and_quarantines_bad_json() {

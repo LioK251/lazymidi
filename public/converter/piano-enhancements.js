@@ -18,26 +18,48 @@
       if (!last || note.start - last[0].start > 0.045) groups.push([note]);
       else last.push(note);
     }
-    let beam = [{ cost: 0, left: 48, right: 72, time: -10, path: null }];
+    let beam = [{ cost: 0, left: 48, right: 69, leftTime: -10, rightTime: -10, time: -10, path: null }];
     for (const raw of groups) {
       const group = raw.slice().sort((a, b) => a.midi - b.midi);
+      const t = group[0].start;
       const candidates = [];
       for (let split = 0; split <= group.length; split++) {
         const left = group.slice(0, split), right = group.slice(split);
-        const spanCost = ns => ns.length ? Math.max(0, ns.at(-1).midi - ns[0].midi - 12) ** 2 * 1.5 + Math.max(0, ns.length - 5) * 8 : 0;
-        const register = left.reduce((s, n) => s + Math.max(0, n.midi - 60) * 0.45, 0)
-          + right.reduce((s, n) => s + Math.max(0, 60 - n.midi) * 0.45, 0);
+        const spanCost = ns => ns.length ? Math.max(0, ns.at(-1).midi - ns[0].midi - 12) ** 2 * 1.8 + Math.max(0, ns.length - 5) * 9 : 0;
+        const register = left.reduce((s, n) => s + Math.max(0, n.midi - 62) * 0.42 + Math.max(0, n.midi - 69) * 1.2, 0)
+          + right.reduce((s, n) => s + Math.max(0, 58 - n.midi) * 0.42 + Math.max(0, 51 - n.midi) * 1.2, 0);
         const namedCost = group.reduce((s, n, i) => s + (n.namedHand && n.namedHand !== (i < split ? 'left' : 'right') ? 10000 : 0), 0);
+        const leftMean = left.length ? mean(left) : null;
+        const rightMean = right.length ? mean(right) : null;
         for (const previous of beam) {
-          const continuity = Math.exp(-Math.max(0, group[0].start - previous.time) / 2);
-          const movement = (left.length ? Math.abs(mean(left) - previous.left) : 0)
-            + (right.length ? Math.abs(mean(right) - previous.right) : 0);
-          candidates.push({ cost: previous.cost + register + namedCost + spanCost(left) + spanCost(right) + movement * continuity * 0.65,
-            left: left.length ? mean(left) : previous.left, right: right.length ? mean(right) : previous.right,
-            time: group[0].start, path: { previous: previous.path, group, split } });
+          const dtL = Math.max(0, t - previous.leftTime);
+          const dtR = Math.max(0, t - previous.rightTime);
+          const contL = Math.exp(-dtL / 1.8);
+          const contR = Math.exp(-dtR / 1.8);
+          let movement = (leftMean !== null ? Math.abs(leftMean - previous.left) * contL : 0)
+            + (rightMean !== null ? Math.abs(rightMean - previous.right) * contR : 0);
+          // Arpeggio / rapid-run continuity: keep fast scalar or broken-chord runs in the same hand.
+          if (group.length === 1) {
+            const p = group[0].midi;
+            if (leftMean !== null && dtL <= 0.22 && Math.abs(p - previous.left) <= 7) movement -= 3.2;
+            if (rightMean !== null && dtR <= 0.22 && Math.abs(p - previous.right) <= 7) movement -= 3.2;
+          }
+          // Penalize awkward hand crossings when the other hand was just active.
+          let cross = 0;
+          if (left.length && dtR <= 0.6 && left.at(-1).midi > previous.right + 2) cross += (left.at(-1).midi - previous.right) * 1.4;
+          if (right.length && dtL <= 0.6 && right[0].midi < previous.left - 2) cross += (previous.left - right[0].midi) * 1.4;
+          const nextLeft = leftMean !== null ? previous.left * 0.25 + leftMean * 0.75 : previous.left;
+          const nextRight = rightMean !== null ? previous.right * 0.25 + rightMean * 0.75 : previous.right;
+          candidates.push({
+            cost: previous.cost + register + namedCost + spanCost(left) + spanCost(right) + movement * 0.75 + cross,
+            left: nextLeft, right: nextRight,
+            leftTime: leftMean !== null ? t : previous.leftTime,
+            rightTime: rightMean !== null ? t : previous.rightTime,
+            time: t, path: { previous: previous.path, group, split }
+          });
         }
       }
-      beam = candidates.sort((a, b) => a.cost - b.cost).slice(0, 6);
+      beam = candidates.sort((a, b) => a.cost - b.cost).slice(0, 10);
     }
     const result = {};
     let path = beam[0].path;
@@ -105,8 +127,9 @@
   // Keep playing the original SMF. Route only piano note events to two banks
   // of synth channels so live muting can stop held/pedalled voices in one hand.
   // On/off queues are independent to handle overlapping same-pitch notes.
-  function createHandRouter(notes, handFor, isEnabled, fromTime = 0) {
+  function createHandRouter(notes, handFor, isEnabled, fromTime = 0, presetFallback = null) {
     const ons = new Map(), offs = new Map();
+    const channelBank = new Int16Array(16);
     const insert = (map, n) => {
       const key = n.channel + ':' + n.midi;
       if (!map.has(key)) map.set(key, { index: 0, notes: [] });
@@ -132,6 +155,23 @@
         if (isOn) {
           if (isEnabled(hand)) synth.midiNoteOn(target, event.getKey(), event.getVelocity());
         } else synth.midiNoteOff(target, event.getKey());
+        return true;
+      }
+      // Guard against piano-only SoundFonts (e.g. Dore Mark's SF2) going silent
+      // when a MIDI sends a Bank Select or Program Change not present in the SF2.
+      if (presetFallback && type === 0xb0 && (event.getControl() === 0 || event.getControl() === 32)) {
+        if (event.getControl() === 0) channelBank[ch] = event.getValue();
+        if (!presetFallback.hasPreset(channelBank[ch], 0)) {
+          for (const target of [ch, ch + 16, ch + 32]) {
+            presetFallback.selectDefault(synth, target);
+          }
+          return true;
+        }
+      }
+      if (presetFallback && type === 0xc0 && !presetFallback.hasPreset(channelBank[ch], event.getProgram())) {
+        for (const target of [ch, ch + 16, ch + 32]) {
+          presetFallback.selectDefault(synth, target);
+        }
         return true;
       }
       // Continue sending controls even when a hand is silent, keeping its

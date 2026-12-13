@@ -55,7 +55,27 @@ export default function Converter({active,showPiano=true,onError}:{active:boolea
   const libraryScroll=useRef<HTMLDivElement>(null);
   async function run<T>(action:()=>Promise<T>):Promise<T|undefined>{pending.current++;setBusy(true);try{return await action();}catch(e){onError(api.errorText(e));}finally{setBusy(--pending.current>0);}}
   async function refresh(){const [library,h]=await Promise.all([converterRequest<{midi_files:MidiFile[]}>("/api/midi-files"),converterRequest<History[]>("/api/history?limit=10000")]);setFiles(library.midi_files);setHistory(h);}
-  useEffect(()=>{let disposed=false;let timer:ReturnType<typeof setTimeout>;async function update(){try{if(api.desktop){const s=await invoke<RuntimeStatus>("converter_status");if(!disposed)setRuntime(s);}}catch(e){if(!disposed)onError(api.errorText(e));}finally{if(!disposed)timer=setTimeout(()=>void update(),1000);}}void update();return()=>{disposed=true;clearTimeout(timer);};},[]);
+  const installing=!!runtime?.status.installing||setupSubmitting;
+  useEffect(()=>{
+    if(!api.desktop||(!active&&!installing))return;
+    let disposed=false;let timer:ReturnType<typeof setTimeout>;
+    async function update(){
+      try{
+        const s=await invoke<RuntimeStatus>("converter_status");
+        if(!disposed){
+          setRuntime(s);
+          if(s.status.installing)timer=setTimeout(()=>void update(),1000);
+        }
+      }catch(e){
+        if(!disposed){
+          onError(api.errorText(e));
+          if(installing)timer=setTimeout(()=>void update(),1000);
+        }
+      }
+    }
+    void update();
+    return()=>{disposed=true;clearTimeout(timer);};
+  },[active,installing]);
   useEffect(()=>{
     let disposed=false;
     setReady(false);setLoadError("");
@@ -87,13 +107,12 @@ export default function Converter({active,showPiano=true,onError}:{active:boolea
   const importLibrary=()=>run(()=>upload("import"));
   function setting(key:string,value:unknown){setSettings(s=>({...s,[key]:value}));}
   async function savePreference(key:"always_open_float"|"compute_device",value:boolean|string){
-    const latest=await converterRequest<Values>("/api/settings");
-    await converterRequest("/api/settings",{...latest,[key]:value});
+    await converterRequest("/api/settings",{[key]:value});
     setting(key,value);
   }
   function manualPoints(){const value=JSON.parse(points) as {chord:number;value:number}[];if(!Array.isArray(value)||value.some(p=>!p||!Number.isInteger(p.chord)||p.chord<0||!Number.isInteger(p.value)||p.value < -50||p.value>50))throw new Error("Manual points need a chord index and value from −50 to 50.");return value;}
   function sheetSettings(overrides:Values={}){return {...settings,...overrides,manual_transpose_points:manualPoints().map(p=>({...p,value:-p.value}))};}
-  async function saveSettings(){const saved=sheetSettings();const latest=await converterRequest<Values>("/api/settings");await converterRequest("/api/settings",{...latest,...Object.fromEntries(Object.entries(saved).filter(([key])=>!visualizerSetting(key)))});setSettings(saved);setMessage("Converter settings saved.");}
+  async function saveSettings(){const saved=sheetSettings();await converterRequest("/api/settings",Object.fromEntries(Object.entries(saved).filter(([key])=>!visualizerSetting(key))));setSettings(saved);setMessage("Converter settings saved.");}
   async function generateSheet(overrides:Values={},filename=selected){
     const request=++generation.current;
     try{const value=await invoke<SheetContent>("generate_sheet",{midiFilename:filename,settings:sheetSettings(overrides),expectedRevision:null});
