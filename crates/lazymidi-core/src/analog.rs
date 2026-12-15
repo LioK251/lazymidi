@@ -5,7 +5,7 @@ use serde::Serialize;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 #[derive(Clone, Debug, Serialize)]
@@ -63,6 +63,7 @@ pub fn find_sdk(custom: Option<&Path>) -> Option<SdkLocation> {
 #[derive(Default)]
 struct KeyState {
     depth: f32,
+    depth_since: Option<Instant>,
     start: Option<(Instant, f32)>,
     notes: Vec<(u8, u8, u8)>,
     blocked: bool,
@@ -84,6 +85,7 @@ impl AnalogProcessor {
         for state in self.keys.values_mut() {
             state.notes.clear();
             state.blocked = state.depth > 0.0;
+            state.depth_since = None;
         }
         releases
     }
@@ -134,8 +136,17 @@ impl AnalogProcessor {
                 }
                 state.blocked = false;
             }
+            // A brief duplicate can be a cached SDK sample during a moving strike.
+            if depth == 0.0 || depth > preset.note_config.threshold {
+                state.depth_since = None;
+            } else if depth != state.depth || state.depth_since.is_none() {
+                state.depth_since = Some(now);
+            }
             if depth == 0.0
-                || state.depth == 0.0 && depth > 0.0 && depth <= preset.note_config.threshold
+                || state.depth == 0.0 && depth <= preset.note_config.threshold
+                || state.depth_since.is_some_and(|since| {
+                    now.saturating_duration_since(since) >= Duration::from_millis(20)
+                })
             {
                 state.start = Some((now, depth));
             }

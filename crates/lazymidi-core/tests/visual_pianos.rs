@@ -310,6 +310,47 @@ fn analog_velocity_does_not_include_time_resting_below_trigger() {
 }
 
 #[test]
+fn analog_velocity_distinguishes_a_staged_rest_from_a_brief_duplicate() {
+    use lazymidi_core::analog::AnalogProcessor;
+    use std::time::{Duration, Instant};
+
+    for (threshold, scale, strike, rested, moving) in
+        [(0.5, 1.0, 0.6, 63, 18), (0.15, 0.61, 0.3, 15, 5)]
+    {
+        let mut preset = config::visual_profile().analog;
+        preset.note_config.threshold = threshold;
+        preset.note_config.velocity_scale = scale;
+        for hz in [100, 250, 500, 1000] {
+            for (hold_ms, expected) in [(19, moving), (20, rested), (500, rested)] {
+                let mut analog = AnalogProcessor::default();
+                let start = Instant::now();
+                let mut sample = |ms, depth| {
+                    let mut depths = [0.0; 256];
+                    depths[23] = depth;
+                    analog.process_with_revision(
+                        &depths,
+                        &preset,
+                        Some(1),
+                        false,
+                        start + Duration::from_millis(ms),
+                    )
+                };
+                assert!(sample(0, 0.04).is_empty());
+                for ms in (0..hold_ms).step_by(1000 / hz) {
+                    assert!(sample(10 + ms, 0.1).is_empty());
+                }
+                assert!(sample(10 + hold_ms, 0.1).is_empty());
+                assert_eq!(
+                    sample(20 + hold_ms, strike),
+                    [MidiEvent::note_on(0, 60, expected)],
+                    "{hz} Hz, {hold_ms} ms hold, threshold {threshold}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn analog_velocity_preserves_strike_speed_scale_and_game_commands() {
     use lazymidi_core::analog::AnalogProcessor;
     use std::time::{Duration, Instant};
