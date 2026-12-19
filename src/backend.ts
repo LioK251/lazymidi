@@ -230,6 +230,16 @@ let preview = initialState();
 export async function getState(): Promise<Snapshot> {
   return desktop ? invoke("get_state") : clone(preview);
 }
+async function checkMonitorSequence(sequence:number[],armed:boolean){
+  for(let i=0;i<80;i++){
+    const state=await getState();
+    const profile=state.settings.profiles.find(p=>p.id===state.settings.selected_profile)!;
+    if(state.transpose.armed!==armed)throw new Error("Automatic sheet pickup changed the monitor's pause state.");
+    if(profile.transpose.sequence.join(" ")===sequence.join(" "))return;
+    await new Promise(resolve=>setTimeout(resolve,25));
+  }
+  throw new Error("Visible monitor did not pick up the sheet sequence.");
+}
 export async function nativeSmokeReady(enabled: boolean, overlays = false, converter = false): Promise<void> {
   if (desktop && enabled) {
     try {
@@ -274,8 +284,18 @@ export async function nativeSmokeReady(enabled: boolean, overlays = false, conve
       if(await WebviewWindow.getByLabel("monitor"))throw new Error("Monitor did not close before the sheet transfer.");
       const transferred=await sendTransposeSequence([0,0]);
       const opened=await WebviewWindow.getByLabel("monitor");
-      if(!await opened?.isVisible()||!transferred.transpose.armed)throw new Error("Sheet transfer did not open the monitor.");
+      if(!opened||!await opened.isVisible()||!transferred.transpose.armed)throw new Error("Sheet transfer did not open the monitor.");
+      await invoke("overlay_sheet",{text:"Transpose by: 0\na\nTranspose by: 2 (+2)\nb",path:null});
+      await checkMonitorSequence([0,2],true);
       await command({type:"transpose",action:"pause"});
+      await opened.minimize();
+      for(let wait=0;wait<40&&!await opened.isMinimized();wait++)await new Promise(resolve=>setTimeout(resolve,25));
+      if(!await opened.isMinimized())throw new Error("Monitor did not minimize.");
+      await invoke("overlay_sheet",{text:"Transpose by: -3\na\nTranspose by: -3 (+0)\nb",path:null});
+      await new Promise(resolve=>setTimeout(resolve,150));
+      await checkMonitorSequence([0,2],false);
+      await openOverlay("monitor");
+      await checkMonitorSequence([-3,-3],false);
     }
     if (converter) {
       await invoke("converter_request",{method:"GET",path:"/api/health",body:null});
@@ -292,6 +312,7 @@ export async function nativeSmokeReady(enabled: boolean, overlays = false, conve
       if(image.naturalWidth!==8||image.naturalHeight!==8)throw new Error("Native imported background could not decode.");
       const sheet=await invoke<{revision:number;text:string}>("generate_sheet",{midiFilename:"smoke.mid",settings:{transpose_mode:"manual",manual_transpose_points:[{chord:0,value:-3}]},expectedRevision:null});
       if(!sheet.text.includes("Transpose by: 3"))throw new Error("Native sheet generation failed.");
+      if(overlays)await checkMonitorSequence([3],false);
       let pianoRevision=sheet.revision,playback="";
       for(const rhythm of ["normal","fine"]){
       const expectedRevision=pianoRevision;

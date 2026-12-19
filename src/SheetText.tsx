@@ -1,5 +1,6 @@
 import {Fragment} from "react";
 import type {ReactNode} from "react";
+import type {ChordSpan} from "./converter-api";
 
 // Tempo grouping and colors adapted from mp3converter's MIT sheets-utils.js.
 const colors={long:"#a3f0a3",whole:"#74da74",half:"#9ada5a",quarter:"#c0c05a",eighth:"#da7e5a",sixteenth:"#daa6a6"};
@@ -34,27 +35,71 @@ export function sheetParts(line:string,colored:boolean):{text:string;color?:stri
   if(start<line.length)parts.push({text:line.slice(start),color});
   return parts;
 }
+function renderPart({text,color,format}:ReturnType<typeof sheetParts>[number],key:number):ReactNode {
+  if(format==="comment")return <span className="sheet-comment" key={key}>{text}</span>;
+  if(format==="transpose")return <strong className="sheet-transpose" key={key}>{text}</strong>;
+  if(!color)return text;
+  return <span className="sheet-chord" style={{color}} key={key}>{extendedNotes(text).map((note,i)=>note.extended?
+    <strong className="sheet-extended" title="Out-of-range note · Ctrl" key={i}>{note.text}</strong>:note.text)}</span>;
+}
 export function sheetLine(line:string,colored=true):ReactNode {
-  return sheetParts(line,colored).map(({text,color,format},index)=>{
-    if(format==="comment")return <span className="sheet-comment" key={index}>{text}</span>;
-    if(format==="transpose")return <strong className="sheet-transpose" key={index}>{text}</strong>;
-    if(!color)return text;
-    return <span className="sheet-chord" style={{color}} key={index}>{extendedNotes(text).map((note,i)=>note.extended?
-      <strong className="sheet-extended" title="Out-of-range note · Ctrl" key={i}>{note.text}</strong>:note.text)}</span>;
+  return sheetParts(line,colored).map(renderPart);
+}
+function selectableLine(line:string,colored:boolean,spans:ChordSpan[],select:(chord:number)=>void,selected?:readonly [number,number],disabled?:boolean){
+  const parts=sheetParts(line,colored);
+  let position=0,partOffset=0,partIndex=0;
+  function take(end:number){
+    const result:ReactNode[]=[];
+    while(position<end&&partIndex<parts.length){
+      const part=parts[partIndex],endOfPart=partOffset+part.text.length;
+      const stop=Math.min(end,endOfPart);
+      result.push(renderPart({...part,text:line.slice(position,stop)},position));
+      position=stop;
+      if(position===endOfPart){partOffset=endOfPart;partIndex++;}
+    }
+    return result;
+  }
+  const result:ReactNode[]=[];
+  for(const {chord,start,end} of spans){
+    if(start<position||end<=start||end>line.length)continue;
+    result.push(...take(start));
+    result.push(<button type="button" className="sheet-note" data-chord={chord} key={`note-${chord}`} disabled={disabled}
+      aria-label={`Chord ${chord+1}: ${line.slice(start,end)}`}
+      aria-pressed={!!selected&&chord>=selected[0]&&chord<=selected[1]}
+      onClick={e=>{
+        const pointer=(e.nativeEvent as MouseEvent & {pointerType?:string}).pointerType;
+        if(e.detail===0||pointer==="touch"||pointer==="pen")select(chord);
+      }}>{take(end)}</button>);
+  }
+  return result.concat(take(line.length));
+}
+function headingLines(text:string){
+  let comment=false;
+  return text.split("\n").flatMap((text,line)=>{
+    if(comment||text.trimStart().startsWith("<!--")){comment=!text.includes("-->");return [];}
+    return /^\s*Transpose by:/i.test(text)?[{text,line}]:[];
   });
 }
-export function transposeValues(text:string){return [...text.matchAll(/^\s*Transpose by:\s*([+-]?\d+)/gmi)].map(m=>Number(m[1])).join(" ");}
+export function transposeValues(text:string){
+  return headingLines(text).flatMap(({text})=>{
+    const value=/^\s*Transpose by:\s*([+-]?\d+)/i.exec(text)?.[1];
+    return value==null?[]:[Number(value)];
+  }).join(" ");
+}
 export function transposeSequence(text:string):number[] {
-  return text.split("\n").filter(line=>/^\s*Transpose by:/i.test(line)).map(line=>{
-    const match=/^\s*Transpose by:\s*([+-]?\d+)(?:\s+\([+-]\d+\))?\s*$/i.exec(line);
+  return transposeHeadings(text).map(heading=>heading.value);
+}
+export function transposeHeadings(text:string):{line:number;value:number}[]{
+  return headingLines(text).map(({text,line})=>{
+    const match=/^\s*Transpose by:\s*([+-]?\d+)(?:\s+\([+-]\d+\))?\s*$/i.exec(text);
     if(!match)throw new Error("A transpose heading contains an invalid value.");
-    return Number(match[1]);
+    return {line,value:Number(match[1])};
   });
 }
 
-export function SheetText({text,colored=true,centered=false,zoom=1,lineAction,lineContent}:{text:string;colored?:boolean;centered?:boolean;zoom?:number;lineAction?:(index:number)=>ReactNode;lineContent?:(line:string,index:number)=>ReactNode}){
+export function SheetText({text,colored=true,centered=false,zoom=1,lineAction,lineContent,chordSpans,selectChord,selected,disabled,currentLine}:{text:string;colored?:boolean;centered?:boolean;zoom?:number;lineAction?:(index:number)=>ReactNode;lineContent?:(line:string,index:number)=>ReactNode;chordSpans?:ChordSpan[][];selectChord?:(chord:number)=>void;selected?:readonly [number,number];disabled?:boolean;currentLine?:number}){
   const lines=text.split("\n");
-  return <div className={`sheet-text${centered?" sheet-centered":""}`} style={{fontSize:18*zoom}} aria-label="Piano sheet">{lines.map((line,i)=><Fragment key={i}><div className="sheet-line"><span>{lineContent?.(line,i)??sheetLine(line,colored)}</span>{lineAction?.(i)}</div>{i<lines.length-1?"\n":null}</Fragment>)}</div>;
+  return <div className={`sheet-text${centered?" sheet-centered":""}`} style={{fontSize:18*zoom}} aria-label="Piano sheet">{lines.map((line,i)=><Fragment key={i}><div className="sheet-line" data-sheet-line={i} aria-current={currentLine===i?"step":undefined}><span>{lineContent?.(line,i)??(selectChord&&chordSpans?.[i]?.length?selectableLine(line,colored,chordSpans[i],selectChord,selected,disabled):sheetLine(line,colored))}</span>{lineAction?.(i)}</div>{i<lines.length-1?"\n":null}</Fragment>)}</div>;
 }
 
 export function SheetTools({text,colored,onColored,centered,onCentered,zoom,onZoom,onError,children,onSendTransposes,showCopyTransposes=false,hideLegend=false,busy=false,onOpen,onExport,exporting=false,viewOptions,image=false}:{text:string;colored:boolean;onColored:(v:boolean)=>void;centered:boolean;onCentered:(v:boolean)=>void;zoom:number;onZoom:(v:number)=>void;onError:(message:string)=>void;children?:ReactNode;onSendTransposes?:(sequence:number[])=>Promise<void>;showCopyTransposes?:boolean;hideLegend?:boolean;busy?:boolean;onOpen?:()=>void;onExport?:()=>void;exporting?:boolean;viewOptions?:ReactNode;image?:boolean}){

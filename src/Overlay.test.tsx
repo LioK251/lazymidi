@@ -140,6 +140,7 @@ it("shows only the centered performance controls below monitor values and clears
   expect(command).toHaveBeenCalledWith({type:"transpose",action:"previous"});
   await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Pause"}));});
   expect(command).toHaveBeenLastCalledWith({type:"transpose",action:"toggle"});
+  expect(document.querySelector(".monitor-values strong")?.textContent).toBe("4");
   expect(screen.queryByRole("alert")).toBeNull();
   await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Resume"}));});
   expect(screen.getByRole("button",{name:"Pause"})).toBeTruthy();
@@ -252,9 +253,12 @@ it("regenerates floating modes and commits inline game values with opposite pitc
   expect(scroller.scrollTop).toBe(420);
   expect(invoke).toHaveBeenCalledWith("generate_sheet",expect.objectContaining({midiFilename:"test.mid",expectedRevision:1,settings:expect.objectContaining({transpose_mode:"manual"})}));
   const field=screen.getByLabelText("Game transpose at chord 0");
+  field.focus();
+  fireEvent.change(field,{target:{value:"-1"}});
   fireEvent.change(field,{target:{value:"-5"}});
-  await act(async()=>{fireEvent.blur(field);});
-  expect(invoke).toHaveBeenLastCalledWith("generate_sheet",expect.objectContaining({settings:expect.objectContaining({manual_transpose_points:[{chord:0,value:5}]})}));
+  await waitFor(()=>expect(invoke).toHaveBeenLastCalledWith("generate_sheet",expect.objectContaining({settings:expect.objectContaining({manual_transpose_points:[{chord:0,value:5}]})})));
+  expect(document.activeElement).toBe(field);
+  expect(vi.mocked(invoke).mock.calls.filter(([cmd])=>cmd==="generate_sheet")).toHaveLength(2);
   await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Add transpose at chord 2"}));});
   expect(invoke).toHaveBeenLastCalledWith("generate_sheet",expect.objectContaining({settings:expect.objectContaining({manual_transpose_points:[{chord:0,value:5},{chord:2,value:5}]})}));
 });
@@ -299,4 +303,152 @@ it("keeps image-sheet zoom and native window options in View",async()=>{
   expect((screen.getByRole("checkbox",{name:"Colors"}) as HTMLInputElement).disabled).toBe(true);
   fireEvent.change(screen.getByLabelText("Sheet zoom"),{target:{value:"2"}});
   expect(screen.getByAltText("Piano sheet").style.width).toBe("200%");
+});
+
+it("applies ranges to an imported text sheet and reports octave changes",async()=>{
+  const sheet:SheetContent={text:"1 [2@]",revision:6,sheets_filename:"song.txt",line_chord_spans:[[{chord:0,start:0,end:1},{chord:1,start:2,end:6}]]};
+  vi.mocked(invoke).mockImplementation(async command=>{
+    if(command==="get_sheet")return sheet;
+    if(command==="transpose_imported_sheet")return {sheet:{...sheet,text:"Transpose by: 4\n:1 [1!]",revision:7,line_chord_spans:[[],[{chord:0,start:0,end:2},{chord:1,start:3,end:7}]]},folded:1};
+    return {};
+  });
+  await act(async()=>{render(<Overlay kind="sheet"/>);});
+  fireEvent.change(screen.getByLabelText("Transpose mode"),{target:{value:"manual"}});
+  fireEvent.click(screen.getByRole("button",{name:"Chord 1: 1"}));
+  fireEvent.click(screen.getByRole("button",{name:"Chord 2: [2@]"}));
+  fireEvent.change(screen.getByLabelText("Game transpose"),{target:{value:"4"}});
+  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Apply"}));});
+  expect(invoke).toHaveBeenCalledWith("transpose_imported_sheet",{first:0,last:1,value:4,expectedRevision:6});
+  expect(screen.getByText("Moved 1 note by octaves to fit the playable range.")).toBeTruthy();
+  expect(screen.getByLabelText("Piano sheet").textContent).toBe("Transpose by: 4\n:1 [1!]");
+});
+
+it("applies a bounded MIDI range and clears selection when the displayed revision changes",async()=>{
+  const sheet:SheetContent={text:"[12] - 3 4",revision:14,line_chord_spans:[[{chord:0,start:0,end:4},{chord:1,start:7,end:8},{chord:2,start:9,end:10}]],source:{
+    midi_filename:"original.mid",settings:{transpose_mode:"manual",manual_transpose_points:[{chord:0,value:-2}]},line_chord_map:[0],
+  }};
+  vi.mocked(invoke).mockImplementation(async command=>{
+    if(command==="get_sheet")return sheet;
+    if(command==="generate_sheet")throw new Error("Sheet changed");
+    return {};
+  });
+  await act(async()=>{render(<Overlay kind="sheet"/>);});
+  const pick=screen.getByRole("button",{name:"Chord 2: 3"});
+  fireEvent.click(pick);
+  fireEvent.click(pick);
+  fireEvent.change(screen.getByLabelText("Game transpose"),{target:{value:"4"}});
+  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Apply"}));});
+  expect(invoke).toHaveBeenCalledWith("generate_sheet",expect.objectContaining({
+    midiFilename:"original.mid",expectedRevision:14,
+    settings:expect.objectContaining({manual_transpose_points:[{chord:0,value:-2},{chord:1,value:-4},{chord:2,value:-2}]}),
+  }));
+  expect(screen.getByRole("button",{name:"Apply"})).toBeTruthy();
+  await act(async()=>sheetEvent({payload:{text:"Other",revision:15}}));
+  expect(screen.queryByRole("button",{name:"Apply"})).toBeNull();
+});
+
+it("keeps transpose key pulses from scrolling a clicked sheet while following",async()=>{
+  const state=api.initialState();
+  const config=state.settings.profiles.find(p=>p.id===state.settings.selected_profile)!.transpose;
+  Object.assign(config,{up:82,down:81,sequence:[0,4]});
+  state.transpose.armed=true;
+  let update:(state:api.Snapshot)=>void=()=>{};
+  vi.spyOn(api,"getState").mockImplementation(async()=>api.clone(state));
+  vi.spyOn(api,"subscribe").mockImplementation(async listener=>{update=listener;return()=>{};});
+  vi.mocked(invoke).mockImplementation(async command=>command==="get_sheet"?{text:"Transpose by: 0\na\nTranspose by: 4\nb",revision:1}:{});
+  const view=render(<Overlay kind="sheet"/>);
+  const sheet=await screen.findByLabelText("Piano sheet");
+  fireEvent.click(sheet);
+  const key=(code:string,target:HTMLElement=document.body)=>fireEvent.keyDown(target,{code,key:code});
+  expect(key("ArrowUp")).toBe(false);
+  expect(key("ArrowDown",sheet)).toBe(false);
+  expect(key("PageDown")).toBe(true);
+  expect(key("Tab")).toBe(true);
+  expect(fireEvent.wheel(sheet,{deltaY:100})).toBe(true);
+  const publish=async()=>{state.state_sequence++;await act(async()=>update(api.clone(state)));};
+  config.up=75;config.down=78;
+  await publish();
+  expect(key("ArrowUp")).toBe(true);
+  expect(key("PageDown")).toBe(false);
+  state.transpose.armed=false;
+  await publish();
+  expect(key("PageDown")).toBe(true);
+  state.transpose.armed=true;
+  await publish();
+  fireEvent.click(screen.getByLabelText("Follow Transposer"));
+  expect(key("PageDown")).toBe(true);
+  fireEvent.click(screen.getByLabelText("Follow Transposer"));
+  view.unmount();
+  expect(key("PageDown")).toBe(true);
+});
+
+it("follows matching transpose steps by index and remembers when follow is off",async()=>{
+  const state=api.initialState();
+  state.settings.show_transposer=true;
+  const config=state.settings.profiles.find(p=>p.id===state.settings.selected_profile)!.transpose;
+  config.sequence=[0,3,3];
+  let update:(state:api.Snapshot)=>void=()=>{};
+  vi.spyOn(api,"getState").mockImplementation(async()=>api.clone(state));
+  vi.spyOn(api,"subscribe").mockImplementation(async listener=>{update=listener;return()=>{};});
+  vi.mocked(invoke).mockImplementation(async command=>command==="get_sheet"?{text:"Transpose by: 0\na\nTranspose by: 3\nb\nTranspose by: 3\nc",revision:9}:{});
+  vi.spyOn(HTMLElement.prototype,"getBoundingClientRect").mockImplementation(function(this:HTMLElement){
+    return {top:Number(this.dataset.sheetLine??0)*100-(this.closest(".sheet-scroll")===this?0:this.closest(".sheet-scroll")?.scrollTop??0)} as DOMRect;
+  });
+  const first=render(<Overlay kind="sheet"/>);
+  await screen.findByLabelText("Piano sheet");
+  const scroll=document.querySelector<HTMLElement>(".sheet-scroll")!;
+  const step=async(selected:number,target:number|null=null)=>{
+    Object.assign(state.transpose,{selected,target,busy:target!=null,current:target==null?config.sequence[selected]:1});
+    state.state_sequence++;await act(async()=>update(api.clone(state)));
+  };
+  scroll.scrollTop=65;
+  await step(1);
+  expect(scroll.scrollTop).toBe(65);
+  expect(scroll.querySelector("[aria-current=step]")).toBeNull();
+  state.transpose.armed=true;
+  await step(1,3);
+  expect(scroll.scrollTop).toBe(200);
+  scroll.scrollTop=260;
+  await step(1);
+  expect(scroll.scrollTop).toBe(260);
+  await step(2);
+  expect(scroll.scrollTop).toBe(400);
+  expect(scroll.querySelector("[aria-current=step]")?.getAttribute("data-sheet-line")).toBe("4");
+  await step(1);
+  expect(scroll.scrollTop).toBe(200);
+  // Reading ahead, even to the bottom, must not suppress the next step.
+  Object.defineProperties(scroll,{scrollHeight:{value:1200},clientHeight:{value:300}});
+  scroll.scrollTop=scroll.scrollHeight-scroll.clientHeight;
+  await step(1);
+  expect(scroll.scrollTop).toBe(900);
+  await step(2);
+  expect(scroll.scrollTop).toBe(400);
+  expect(scroll.querySelector("[aria-current=step]")?.getAttribute("data-sheet-line")).toBe("4");
+  scroll.scrollTop=900;
+  fireEvent(window,new Event("resize"));
+  expect(scroll.scrollTop).toBe(400);
+  scroll.scrollTop=900;
+  fireEvent.change(screen.getByLabelText("Sheet zoom"),{target:{value:"1.5"}});
+  expect(scroll.scrollTop).toBe(400);
+  await step(0);
+  expect(scroll.scrollTop).toBe(0);
+  scroll.scrollTop=900;
+  await step(1,3);
+  expect(scroll.scrollTop).toBe(200);
+  await step(0);
+  config.sequence=[0,3,4];
+  await step(1);
+  expect(scroll.scrollTop).toBe(0);
+  expect(scroll.querySelector("[aria-current=step]")).toBeNull();
+  config.sequence=[0,3,3];
+  fireEvent.click(screen.getByText("View",{exact:true}));
+  const checkbox=screen.getByLabelText<HTMLInputElement>("Follow Transposer");
+  expect(checkbox.checked).toBe(true);
+  fireEvent.click(checkbox);
+  await step(2);
+  fireEvent(window,new Event("resize"));
+  expect(scroll.scrollTop).toBe(0);
+  first.unmount();
+  await act(async()=>{render(<Overlay kind="sheet"/>);});
+  expect(screen.getByLabelText<HTMLInputElement>("Follow Transposer").checked).toBe(false);
 });

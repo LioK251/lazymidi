@@ -114,41 +114,88 @@ pub async fn native_smoke_ready(app: tauri::AppHandle, error: Option<String>) ->
 }
 #[tauri::command]
 pub async fn app_command(app: tauri::AppHandle, command: Command) -> Result<Snapshot, Error> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let app = app.state::<App>();
-        let _guard = app
-            .operations
-            .lock()
-            .map_err(|_| "Command lock unavailable.".to_string())?;
-        if let Command::Settings {
-            settings,
-            expected_revision,
-        } = &command
-        {
-            settings.validate()?;
-            for profile in &settings.profiles {
-                crate::shortcuts::validate(profile)?;
-            }
-            let previous = app.runtime.snapshot();
-            if *expected_revision != previous.revision {
-                return Err("Preferences changed. Reload your draft before applying.".into());
-            }
-            // Disk failure must not apply a half-saved configuration in memory.
-            config::atomic_save(&app.runtime.settings_path, settings)?;
-            return match app.runtime.command(command) {
-                Ok(snapshot) => Ok(snapshot),
-                Err(error) => {
-                    config::atomic_save(&app.runtime.settings_path, &previous.settings)
-                        .map_err(|save| format!("{error}; rollback save failed: {save}"))?;
-                    Err(error)
-                }
-            };
+    tauri::async_runtime::spawn_blocking(move || apply_command(&app.state::<App>(), command))
+        .await
+        .map_err(|e| Error::from(e.to_string()))?
+        .map_err(Error::from)
+}
+
+fn apply_command(app: &App, command: Command) -> Result<Snapshot, String> {
+    let _guard = app
+        .operations
+        .lock()
+        .map_err(|_| "Command lock unavailable.".to_string())?;
+    if let Command::Settings {
+        settings,
+        expected_revision,
+    }
+    | Command::SheetSettings {
+        settings,
+        expected_revision,
+    } = &command
+    {
+        settings.validate()?;
+        for profile in &settings.profiles {
+            crate::shortcuts::validate(profile)?;
         }
-        app.runtime.command(command)
-    })
-    .await
-    .map_err(|e| Error::from(e.to_string()))?
-    .map_err(Error::from)
+        let previous = app.runtime.snapshot();
+        if *expected_revision != previous.revision {
+            return Err("Preferences changed. Reload your draft before applying.".into());
+        }
+        // Disk failure must not apply a half-saved configuration in memory.
+        config::atomic_save(&app.runtime.settings_path, settings)?;
+        return match app.runtime.command(command) {
+            Ok(snapshot) => Ok(snapshot),
+            Err(error) => {
+                config::atomic_save(&app.runtime.settings_path, &previous.settings)
+                    .map_err(|save| format!("{error}; rollback save failed: {save}"))?;
+                Err(error)
+            }
+        };
+    }
+    app.runtime.command(command)
+}
+
+pub fn pick_up_sheet(
+    app: &App,
+    snapshot: &mut Snapshot,
+    last_sheet: &mut u64,
+) -> Result<(), String> {
+    if snapshot.transpose.busy || snapshot.transpose.editing || !snapshot.settings.show_transposer {
+        return Ok(());
+    }
+    let Ok(sheet) = app.sheet.try_lock() else {
+        return Ok(());
+    };
+    let Some(revision) = sheet["revision"].as_u64() else {
+        return Ok(());
+    };
+    if revision <= *last_sheet {
+        return Ok(());
+    }
+    *last_sheet = revision;
+    let Some(text) = sheet["text"].as_str() else {
+        return Ok(());
+    };
+    let sequence = lazymidi_core::qwerty_sheet::transpose_sequence(text)?;
+    if sequence.is_empty() || sequence == snapshot.settings.profile().transpose.sequence {
+        return Ok(());
+    }
+    let mut settings = snapshot.settings.clone();
+    let profile = settings
+        .profiles
+        .iter_mut()
+        .find(|p| p.id == settings.selected_profile)
+        .ok_or("Selected profile is unavailable.")?;
+    profile.transpose.sequence = sequence;
+    *snapshot = apply_command(
+        app,
+        Command::SheetSettings {
+            settings,
+            expected_revision: snapshot.revision,
+        },
+    )?;
+    Ok(())
 }
 #[tauri::command]
 pub async fn import_file(path: PathBuf) -> Result<lazymidi_core::config::Profile, Error> {

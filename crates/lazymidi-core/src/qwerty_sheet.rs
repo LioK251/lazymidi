@@ -2,9 +2,28 @@
 
 use crate::smf::{EventKind, Smf};
 use crate::Result;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
+
+mod imported;
+pub use imported::{imported_spans, transpose_imported, transpose_sequence};
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct ChordSpan {
+    pub chord: usize,
+    // Match the viewer's JavaScript string offsets.
+    pub start: usize,
+    pub end: usize,
+}
+
+type ChordLines = Vec<Vec<ChordSpan>>;
+
+pub struct Sheet {
+    pub text: String,
+    pub line_chord_map: Vec<usize>,
+    pub line_chord_spans: ChordLines,
+}
 
 const SCALE: &[u8] =
     b"1234567890qwert1!2@34$5%6^78*9(0qQwWeErtTyYuiIoOpPasSdDfgGhHjJklLzZxcCvVbBnmyuiopasdfghj";
@@ -276,11 +295,15 @@ fn transpose(chords: &mut [Chord], opt: &Options, mode: &str) -> (i32, BTreeMap<
 fn render_chord(chord: &mut Chord, opt: &Options) -> String {
     chord.pitches.sort_unstable();
     chord.pitches.dedup();
-    let brackets = chord.pitches.len() > 1;
     let curly = chord.quantized && opt.curly_braces_for_quantized_chords;
+    let brackets = (chord.pitches.len() > 1).then_some(if curly { ('{', '}') } else { ('[', ']') });
+    render_keys(&chord.pitches, brackets, opt)
+}
+
+fn render_keys(pitches: &[u8], brackets: Option<(char, char)>, opt: &Options) -> String {
     let (mut low, mut high, mut regular, mut shifted) =
         (String::new(), String::new(), String::new(), String::new());
-    for &p in &chord.pitches {
+    for &p in pitches {
         let Some(c) = key(i32::from(p)) else {
             continue;
         };
@@ -300,8 +323,8 @@ fn render_chord(chord: &mut Chord, opt: &Options) -> String {
     }
     let normal = !regular.is_empty() || !shifted.is_empty();
     let mut result = String::new();
-    if brackets {
-        result.push(if curly { '{' } else { '[' });
+    if let Some((open, _)) = brackets {
+        result.push(open);
     }
     if !low.is_empty() {
         if opt.show_out_of_range_text_marks {
@@ -320,13 +343,13 @@ fn render_chord(chord: &mut Chord, opt: &Options) -> String {
         result.push_str(&shifted);
     }
     if !high.is_empty() {
-        if opt.show_out_of_range_text_marks && (!brackets || low.is_empty() || normal) {
+        if opt.show_out_of_range_text_marks && (brackets.is_none() || low.is_empty() || normal) {
             result.push_str(&opt.out_of_range_separator);
         }
         result.push_str(&high);
     }
-    if brackets {
-        result.push(if curly { '}' } else { ']' });
+    if let Some((_, close)) = brackets {
+        result.push(close);
     }
     result
 }
@@ -349,14 +372,29 @@ fn separator(seconds: f64, beat: f64) -> &'static str {
     }
 }
 
-fn flush(lines: &mut Vec<(String, usize)>, line: &mut String, end: usize) {
-    if !line.is_empty() {
-        line.truncate(line.trim_end().len());
-        lines.push((std::mem::take(line), end));
+#[derive(Default)]
+struct Row {
+    text: String,
+    spans: Vec<ChordSpan>,
+    column: usize,
+}
+
+impl Row {
+    fn push(&mut self, text: &str) {
+        self.text.push_str(text);
+        self.column += text.encode_utf16().count();
+    }
+
+    fn flush(&mut self, lines: &mut Vec<(String, usize, Vec<ChordSpan>)>, end: usize) {
+        if !self.text.is_empty() {
+            let mut row = std::mem::take(self);
+            row.text.truncate(row.text.trim_end().len());
+            lines.push((row.text, end, row.spans));
+        }
     }
 }
 
-pub fn generate(midi: &Smf, settings: &Value) -> Result<(String, Vec<usize>)> {
+pub fn generate(midi: &Smf, settings: &Value) -> Result<Sheet> {
     let opt: Options = if settings.is_null() {
         Options::default()
     } else {
@@ -383,7 +421,7 @@ pub fn generate(midi: &Smf, settings: &Value) -> Result<(String, Vec<usize>)> {
     let mut chords = chords(midi, opt.quantize)?;
     let (applied, regions) = transpose(&mut chords, &opt, mode);
     let mut lines = Vec::new();
-    let mut line = String::new();
+    let mut line = Row::default();
     let mut beats = 0.0;
     let mut previous_tempo: Option<f64> = None;
     let line_length = if opt.break_lines_how == "manually" {
@@ -392,8 +430,8 @@ pub fn generate(midi: &Smf, settings: &Value) -> Result<(String, Vec<usize>)> {
         4.0
     };
     for i in 0..chords.len() {
-        if mode == "manual" && !line.is_empty() && regions.contains_key(&i) {
-            flush(&mut lines, &mut line, i);
+        if mode == "manual" && !line.text.is_empty() && regions.contains_key(&i) {
+            line.flush(&mut lines, i);
             beats = 0.0;
         }
         let bpm = chords[i].bpm;
@@ -401,7 +439,7 @@ pub fn generate(midi: &Smf, settings: &Value) -> Result<(String, Vec<usize>)> {
             if let Some(previous) = previous_tempo {
                 let change = ((bpm - previous) / previous * 100.0).abs();
                 if change >= 10.0 {
-                    flush(&mut lines, &mut line, i);
+                    line.flush(&mut lines, i);
                     let direction = if bpm > previous { "faster" } else { "slower" };
                     lines.push((
                         format!(
@@ -409,42 +447,53 @@ pub fn generate(midi: &Smf, settings: &Value) -> Result<(String, Vec<usize>)> {
                             change as u64, bpm as u64
                         ),
                         i,
+                        Vec::new(),
                     ));
                 }
             } else {
-                lines.push((format!("<!-- Tempo: {} BPM -->", bpm as u64), i));
+                lines.push((format!("<!-- Tempo: {} BPM -->", bpm as u64), i, Vec::new()));
             }
             previous_tempo = Some(bpm);
         }
-        line.push_str(&render_chord(&mut chords[i], &opt));
+        let start = line.column;
+        line.push(&render_chord(&mut chords[i], &opt));
+        if start < line.column {
+            line.spans.push(ChordSpan {
+                chord: i,
+                start,
+                end: line.column,
+            });
+        }
         if let Some(next) = chords.get(i + 1) {
             let gap = next.start - chords[i].start;
             let beat = chords[i].seconds_per_beat();
-            line.push_str(if opt.show_tempo_timing_marks {
+            line.push(if opt.show_tempo_timing_marks {
                 separator(gap, beat)
             } else {
                 " "
             });
             beats += gap / beat;
             if beats >= line_length {
-                flush(&mut lines, &mut line, i + 1);
+                line.flush(&mut lines, i + 1);
                 beats = 0.0;
             }
         } else {
-            line.push(' ');
+            line.push(" ");
         }
     }
-    flush(&mut lines, &mut line, chords.len());
+    line.flush(&mut lines, chords.len());
 
     let mut output = Vec::new();
     let mut map = Vec::new();
+    let mut spans = Vec::new();
     let mut start = 0;
     let mut last_display = None;
     if regions.is_empty() {
         output.extend([format!("Transpose by: {}", -applied), String::new()]);
         map.extend([0, 0]);
+        spans.extend([Vec::new(), Vec::new()]);
     }
-    for (line, end) in lines {
+    for (line, end, chords) in lines {
         let comment = line.trim_start().starts_with("<!--");
         if !comment {
             if let Some(&amount) = regions.get(&start) {
@@ -456,12 +505,14 @@ pub fn generate(midi: &Smf, settings: &Value) -> Result<(String, Vec<usize>)> {
                     }
                     output.push(header);
                     map.push(start);
+                    spans.push(Vec::new());
                     last_display = Some(display);
                 }
             }
         }
         output.push(line);
         map.push(start);
+        spans.push(chords);
         if regions.is_empty() || !comment {
             start = end;
         }
@@ -474,9 +525,18 @@ pub fn generate(midi: &Smf, settings: &Value) -> Result<(String, Vec<usize>)> {
         {
             output.splice(..0, [format!("Transpose by: {}", -initial), String::new()]);
             map.splice(..0, [0, 0]);
+            spans.splice(..0, [Vec::new(), Vec::new()]);
         }
     }
-    Ok((output.join("\n"), map))
+    // shortcut: multiline custom separators make line offsets ambiguous, offer range selection again with a single-line separator.
+    if opt.out_of_range_separator.contains('\n') {
+        spans.clear();
+    }
+    Ok(Sheet {
+        text: output.join("\n"),
+        line_chord_map: map,
+        line_chord_spans: spans,
+    })
 }
 
 #[cfg(test)]
@@ -544,12 +604,53 @@ mod tests {
             (json!({"transpose_mode":"none","include_out_of_range":false,"sequential_quantizes":true,"classic_chord_order":false,"quantize":0}), "Transpose by: 0\n\n<!-- Tempo: 120 BPM -->\n1-T-o-u-i-I - a,\n<!-- 25% faster - BPM changed to 150 -->\nO S ,\n<!-- 46% slower - BPM changed to 80 -->\nT-u P - p", vec![0,0,0,0,7,7,10,10]),
         ];
         for (options, text, indices) in cases {
+            let sheet = generate(&midi, &options).unwrap();
             assert_eq!(
-                generate(&midi, &options).unwrap(),
-                (text.to_string(), indices),
+                (&*sheet.text, sheet.line_chord_map),
+                (text, indices),
                 "{options}"
             );
+            assert_eq!(sheet.line_chord_spans.len(), text.lines().count());
+            for (line, spans) in text.lines().zip(sheet.line_chord_spans) {
+                let utf16: Vec<_> = line.encode_utf16().collect();
+                for span in spans {
+                    assert!(!String::from_utf16(&utf16[span.start..span.end])
+                        .unwrap()
+                        .trim()
+                        .is_empty());
+                }
+            }
         }
+    }
+
+    #[test]
+    fn chord_spans_keep_utf16_positions_through_tempo_lines_and_wrapping() {
+        let sheet = generate(
+            &timed_chords(),
+            &json!({
+                "transpose_mode":"manual",
+                "show_bpm_changes_as_comments":true,
+                "out_of_range_separator":"🎹"
+            }),
+        )
+        .unwrap();
+        let rendered: Vec<_> = sheet
+            .text
+            .lines()
+            .zip(sheet.line_chord_spans)
+            .flat_map(|(line, spans)| {
+                let text: Vec<_> = line.encode_utf16().collect();
+                spans.into_iter().map(move |span| {
+                    (
+                        span.chord,
+                        String::from_utf16(&text[span.start..span.end]).unwrap(),
+                    )
+                })
+            })
+            .collect();
+        assert_eq!(rendered[0], (0, "[🎹1'Tu🎹o]".into()));
+        assert_eq!(rendered[1], (1, "[Ii]".into()));
+        assert!(rendered.windows(2).all(|pair| pair[0].0 + 1 == pair[1].0));
     }
 
     #[test]
@@ -586,16 +687,17 @@ mod tests {
             groups.iter().map(|c| c.pitches[0]).collect::<Vec<_>>(),
             [60, 60, 60]
         );
-        assert_eq!(
-            generate(
-                &Smf {
-                    tracks: vec![vec![]],
-                    ..midi
-                },
-                &json!({})
-            )
-            .unwrap(),
-            ("Transpose by: 0\n".into(), vec![0, 0])
-        );
+        let empty = generate(
+            &Smf {
+                tracks: vec![vec![]],
+                ..midi
+            },
+            &json!({}),
+        )
+        .unwrap();
+        assert_eq!(empty.text, "Transpose by: 0\n");
+        assert_eq!(empty.line_chord_map, [0, 0]);
+        assert_eq!(empty.line_chord_spans.len(), 2);
+        assert!(empty.line_chord_spans.iter().all(Vec::is_empty));
     }
 }

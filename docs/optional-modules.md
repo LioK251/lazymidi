@@ -205,9 +205,31 @@ notes and estimates a key when none was stored. For regular transcriptions with
 a placeholder MIDI clock, it estimates the written rhythm and tempo as well.
 Playback retains the selected tracks' original timing,
 velocities and pedals. QWERTY retains Auto, Multi, Manual and Original transpose
-modes and editable transpose headings. In Multi and Manual modes, **Copy Transposes**
-copies the sequence as space-separated values. Choose **Transposer** to send the
-sheet sequence and open Float monitor when Transposer is enabled.
+modes and editable transpose headings. In **Manual**, click two notes or drag
+between them to select a range in the Convert preview or Sheet Viewer. Each chord
+counts as one endpoint. Type a value beside the last note you selected and
+press **Enter** or **Apply**. **Escape** cancels the selection. Repeat to
+transpose other passages independently. Editing a generated sheet's transpose
+heading or an existing point in the Convert preview updates the notes as you
+type. In the Sheet Viewer, Manual mode also
+works on imported VP text. Use **Copy** to keep the result. The original text
+file stays intact, and any notes moved by octaves are reported after applying
+the edit.
+
+**Copy Transposes** copies the sequence as space-separated values. Float monitor
+automatically loads the latest VP sheet's transpose headings when visible,
+including edits from Convert and Sheet Viewer. A changed sequence replaces the
+active profile's sequence and starts at its first step. A paused monitor shows
+the selected step and waits for **Resume**. An armed monitor stays armed.
+Use **Transposer** to open the monitor or explicitly restart the sequence.
+While Transposer is armed, the Sheet Viewer follows the active
+step of a matching sequence. You can scroll ahead with the mouse wheel.
+The next step brings its heading to the top even if you've scrolled past it.
+The game's transpose keys won't scroll the sheet while it's following.
+After clicking the viewer, return focus to the game before playing.
+Pausing leaves your reading position in place.
+Use **View → Follow Transposer** to turn scrolling off. The viewer remembers
+your preference.
 
 Notation is automatic; freely timed performances and dense arrangements may
 need editing in a notation program. MIDI does not preserve the published score's

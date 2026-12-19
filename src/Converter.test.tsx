@@ -5,6 +5,38 @@ import {WebviewWindow} from "@tauri-apps/api/webviewWindow";
 import Converter from "./Converter";
 import {thumbnailSrc} from "./ConverterPreviews";
 
+it("applies a preview range to the displayed generated revision",async()=>{
+  const original=vi.mocked(invoke).getMockImplementation()!;
+  let revision=20;
+  vi.mocked(invoke).mockImplementation(async(command,args)=>{
+    if(command!=="generate_sheet")return original(command,args);
+    const request=args as {midiFilename:string;settings:Record<string,unknown>};
+    return {text:"a [sd] f",revision:++revision,source:{midi_filename:request.midiFilename,settings:request.settings,line_chord_map:[0]},
+      line_chord_spans:[[{chord:0,start:0,end:1},{chord:1,start:2,end:6},{chord:2,start:7,end:8}]]};
+  });
+  const onError=vi.fn();
+  await act(async()=>{render(<Converter active onError={onError}/>);});
+  await waitForConverter();
+  fireEvent.click(screen.getByRole("button",{name:"Sheets"}));
+  fireEvent.change(screen.getByLabelText("MIDI"),{target:{value:"test.mid"}});
+  fireEvent.click(screen.getByRole("button",{name:"Manual"}));
+  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Generate"}));});
+  const chord=screen.getByRole("button",{name:"Chord 2: [sd]"});
+  fireEvent.click(chord);
+  fireEvent.click(chord);
+  fireEvent.change(screen.getByLabelText("Game transpose",{exact:true,selector:".sheet-range-tools input"}),{target:{value:"2"}});
+  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Apply"}));});
+  expect(invoke).toHaveBeenCalledWith("generate_sheet",expect.objectContaining({
+    midiFilename:"test.mid",expectedRevision:21,
+    settings:expect.objectContaining({manual_transpose_points:[{chord:1,value:-2},{chord:2,value:0}]}),
+  }));
+  fireEvent.change(screen.getByLabelText("Game transpose at chord 1"),{target:{value:"-12"}});
+  await waitFor(()=>expect(invoke).toHaveBeenCalledWith("generate_sheet",expect.objectContaining({
+    expectedRevision:22,settings:expect.objectContaining({manual_transpose_points:[{chord:1,value:12},{chord:2,value:0}]}),
+  })));
+  expect(onError).not.toHaveBeenCalled();
+});
+
 vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn(),convertFileSrc:(p:string)=>`http://converter.localhost/${p}`,isTauri:()=>true}));
 vi.mock("./backend",async()=>({...await vi.importActual<typeof import("./backend")>("./backend"),whilePaused:async(action:()=>Promise<unknown>)=>action(),ask:async()=>true}));
 vi.mock("@tauri-apps/api/event",()=>({listen:vi.fn(async()=>()=>{})}));

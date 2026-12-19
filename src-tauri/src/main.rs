@@ -78,6 +78,7 @@ fn main() {
             overlays::overlay_options,
             overlays::overlay_sheet,
             overlays::get_sheet,
+            overlays::transpose_imported_sheet,
             overlays::export_qwerty_image,
             overlays::export_piano_sheet,
             overlays::generate_sheet,
@@ -98,6 +99,7 @@ fn main() {
                 let mut shortcuts = None;
                 let mut geometry_saved = std::time::Instant::now();
                 let mut last_emitted_sequence: Option<u64> = None;
+                let mut last_sheet = 0;
                 loop {
                     std::thread::sleep(std::time::Duration::from_millis(34));
                     let state = handle.state::<commands::App>();
@@ -110,6 +112,18 @@ fn main() {
                     }
                     let mut snapshot = state.runtime.snapshot();
                     let monitor_visible = crate::shortcuts::monitor_visible(&handle);
+                    if monitor_visible
+                        && state
+                            .sheet_generation
+                            .load(std::sync::atomic::Ordering::SeqCst)
+                            > last_sheet
+                    {
+                        if let Err(error) =
+                            commands::pick_up_sheet(&state, &mut snapshot, &mut last_sheet)
+                        {
+                            let _ = handle.emit("module-error", error);
+                        }
+                    }
                     // macOS does not emit a resize event when a window is minimized.
                     if snapshot.transpose.armed
                         && !monitor_visible

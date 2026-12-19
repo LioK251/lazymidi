@@ -102,6 +102,11 @@ pub enum Command {
         settings: Settings,
         expected_revision: u64,
     },
+    #[serde(skip)]
+    SheetSettings {
+        settings: Settings,
+        expected_revision: u64,
+    },
     Transpose {
         action: String,
         value: Option<i8>,
@@ -1069,14 +1074,20 @@ fn run(
         crossbeam_channel::select_biased! {
             recv(commands)->request=>{
                 let Ok(request)=request else{break;};let mut result=Ok(());let mut shutdown=false;
+                let sheet_update=matches!(request.command,Command::SheetSettings{..});
                 match request.command {
-                    Command::Settings{settings,expected_revision}=>{
+                    Command::Settings{settings,expected_revision}|Command::SheetSettings{settings,expected_revision}=>{
                         result=settings.validate().and_then(|_|if expected_revision!=state.revision{Err("Preferences changed. Reload your draft before applying.".into())}else{Ok(())});
+                        if sheet_update && result.is_ok() {
+                            result=state.transpose.load_sheet(&settings.profile().transpose).map(|pulse|{
+                                if let Some((job,hid,count))=pulse {let _=keyboard.control.send(OutputControl::Pulse{job,hid,count});}
+                            });
+                        }
                         if result.is_ok(){
                             let keep_analog=preserve_analog_connection(&state,&settings);
                             let musical_change = !state.settings.musical_eq(&settings);
                             if musical_change {flush!();disarm!();if !keep_analog{disable_analog!();}}
-                            if !settings.show_transposer || state.settings.profile().transpose != settings.profile().transpose { state.transpose.armed=false; let _=keyboard.control.send(OutputControl::CancelPulse); state.transpose.selected=0; }
+                            if !sheet_update && (!settings.show_transposer || state.settings.profile().transpose != settings.profile().transpose) { state.transpose.armed=false; let _=keyboard.control.send(OutputControl::CancelPulse); state.transpose.selected=0; }
                             state.settings=settings;state.revision+=1;state.sdk_found=crate::analog::find_sdk(state.settings.sdk_path.as_deref()).map(|location|location.display_name());
                             if musical_change { let _=device_tx.send(DeviceCommand::Select(state.settings.preferred_midi.clone()));
                             let desired:HashSet<String>=state.settings.profile().routes.iter().filter(|r|r.enabled).filter_map(|r|if let Destination::Midi(id)=&r.destination{Some(id.clone())}else{None}).collect();

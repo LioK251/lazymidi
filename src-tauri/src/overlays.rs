@@ -306,14 +306,22 @@ pub async fn overlay_sheet(
     text: Option<String>,
 ) -> Result<(), Error> {
     let content=tauri::async_runtime::spawn_blocking(move||->Result<serde_json::Value,String>{
+        let imported = |text: String| {
+            let spans = lazymidi_core::qwerty_sheet::imported_spans(&text);
+            serde_json::json!({"text":text,"line_chord_spans":spans})
+        };
         if let Some(path)=path {
             let metadata=std::fs::metadata(&path).map_err(|e|e.to_string())?;
             if metadata.len()>8*1024*1024 {return Err("Sheet exceeds 8 MiB.".into());}
             let bytes=std::fs::read(&path).map_err(|e|e.to_string())?;
             let mime=match path.extension().and_then(|e|e.to_str()).unwrap_or("").to_lowercase().as_str(){"png"=>Some("image/png"),"jpg"|"jpeg"=>Some("image/jpeg"),"webp"=>Some("image/webp"),"txt"=>None,_=>return Err("Choose a text, PNG, JPEG or WebP sheet.".into())};
             if let Some(mime)=mime {Ok(serde_json::json!({"image":format!("data:{mime};base64,{}",base64::engine::general_purpose::STANDARD.encode(bytes))}))}
-            else {Ok(serde_json::json!({"text":String::from_utf8(bytes).map_err(|e|e.to_string())?,"sheets_filename":path.file_name().map(|name|name.to_string_lossy())}))}
-        } else {let text=text.unwrap_or_default();if text.len()>512*1024{return Err("Sheet exceeds 512 KiB.".into());}Ok(serde_json::json!({"text":text}))}
+            else {
+                let mut value = imported(String::from_utf8(bytes).map_err(|e|e.to_string())?);
+                value["sheets_filename"] = serde_json::json!(path.file_name().map(|name|name.to_string_lossy()));
+                Ok(value)
+            }
+        } else {let text=text.unwrap_or_default();if text.len()>512*1024{return Err("Sheet exceeds 512 KiB.".into());}Ok(imported(text))}
     }).await.map_err(|e|e.to_string())??;
     let state = app.state::<App>();
     let mut stored = state
@@ -331,6 +339,55 @@ pub async fn overlay_sheet(
 #[tauri::command]
 pub fn get_sheet(app: tauri::State<App>) -> serde_json::Value {
     app.sheet.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+#[tauri::command]
+pub async fn transpose_imported_sheet(
+    app: tauri::AppHandle,
+    expected_revision: u64,
+    first: usize,
+    last: usize,
+    value: i32,
+) -> Result<serde_json::Value, Error> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
+        let state = app.state::<App>();
+        let (generation, text) = {
+            let stored = state.sheet.lock().map_err(|_| "Sheet unavailable.")?;
+            if stored["revision"].as_u64() != Some(expected_revision)
+                || !stored["source"].is_null()
+                || stored["line_chord_spans"].is_null()
+            {
+                return Err("Sheet changed. Retry using the current text sheet.".into());
+            }
+            let text = stored["text"].as_str().ok_or("No text sheet is open.")?;
+            (
+                state.sheet_generation.load(Ordering::SeqCst),
+                text.to_owned(),
+            )
+        };
+        let (text, folded) =
+            lazymidi_core::qwerty_sheet::transpose_imported(&text, first, last, value)?;
+        if text.len() > 8 * 1024 * 1024 {
+            return Err("Edited sheet exceeds 8 MiB.".into());
+        }
+        let spans = lazymidi_core::qwerty_sheet::imported_spans(&text);
+        let mut stored = state.sheet.lock().map_err(|_| "Sheet unavailable.")?;
+        if state.sheet_generation.load(Ordering::SeqCst) != generation
+            || stored["revision"].as_u64() != Some(expected_revision)
+        {
+            return Err("Sheet changed. Retry using the current text sheet.".into());
+        }
+        let revision = state.sheet_generation.fetch_add(1, Ordering::SeqCst) + 1;
+        stored["revision"] = revision.into();
+        stored["text"] = text.into();
+        stored["line_chord_spans"] = serde_json::json!(spans);
+        app.emit("sheet-content", &*stored)
+            .map_err(|e| e.to_string())?;
+        Ok(serde_json::json!({"sheet":&*stored,"folded":folded}))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(Error::from)
 }
 
 fn piano_export(sheet: &serde_json::Value, revision: u64) -> Result<(String, String), String> {
@@ -508,7 +565,7 @@ pub async fn generate_sheet(
             serde_json::json!({"mode":"piano","piano":result,"revision":generation})
         } else {
             let result=converter.request(&app,"POST","/api/convert-to-sheets",serde_json::json!({"midi_filename":midi_filename,"settings":settings,"preview":true}))?;
-            serde_json::json!({"mode":"qwerty","text":result["sheet_text"],"sheets_filename":result["sheets_filename"],"source":{"midi_filename":midi_filename,"settings":settings,"line_chord_map":result["line_chord_map"]},"revision":generation})
+            serde_json::json!({"mode":"qwerty","text":result["sheet_text"],"sheets_filename":result["sheets_filename"],"line_chord_spans":result["line_chord_spans"],"source":{"midi_filename":midi_filename,"settings":settings,"line_chord_map":result["line_chord_map"]},"revision":generation})
         };
         let mut stored=state.sheet.lock().map_err(|_|"Sheet unavailable.".to_string())?;
         if state.sheet_generation.load(Ordering::SeqCst)!=generation{return Err("Sheet request superseded.".into());}

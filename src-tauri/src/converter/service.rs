@@ -376,16 +376,16 @@ impl Native {
                         .unwrap_or(false);
                     let smf =
                         lazymidi_core::smf::Smf::parse(&read_limited(&path, 128 * 1024 * 1024)?)?;
-                    let (sheet, map) = lazymidi_core::qwerty_sheet::generate(&smf, &settings)?;
+                    let sheet = lazymidi_core::qwerty_sheet::generate(&smf, &settings)?;
                     let output = format!(
                         "{}_sheets.txt",
                         Path::new(name).file_stem().unwrap().to_string_lossy()
                     );
                     if !preview {
-                        super::write_sheet(&lib()?.data, &output, &sheet)?;
+                        super::write_sheet(&lib()?.data, &output, &sheet.text)?;
                     }
                     Ok(
-                        json!({"success":true,"sheets_filename":output,"download_url":format!("/converted/{output}"),"sheet_text":sheet,"line_chord_map":map}),
+                        json!({"success":true,"sheets_filename":output,"download_url":format!("/converted/{output}"),"sheet_text":sheet.text,"line_chord_map":sheet.line_chord_map,"line_chord_spans":sheet.line_chord_spans}),
                     )
                 }
             }

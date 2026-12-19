@@ -3,11 +3,12 @@ import {useEffect,useRef,useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
 import * as api from "./backend";
 import {SongPreview} from "./ConverterPreviews";
-import {SheetText,SheetTools} from "./SheetText";
+import {SheetTools} from "./SheetText";
+import SheetRangeEditor,{TransposeInput} from "./SheetRangeEditor";
 
 import {listen} from "@tauri-apps/api/event";
-import {converterRequest,defaults,transposeModes,gamePoints,visualizerSetting,displayName} from "./converter-api";
-import type {Values,SheetContent} from "./converter-api";
+import {converterRequest,defaults,transposeModes,gamePoints,pitchPoints,visualizerSetting,displayName,transposeRange} from "./converter-api";
+import type {Point,Values,SheetContent} from "./converter-api";
 type RuntimeStatus={status:{running:boolean;installing:boolean;phase?:string|null;component?:string|null;received:number;total:number;error:string|null};components:{devices:string[];downloader:{version:string;channel:string}|null;javascript:string|null};variants:string[];version:string;platform?:string};
 const deviceNames:Record<string,string>={cpu:"CPU",cuda:"NVIDIA CUDA",mps:"Apple Core ML"};
 const setupItems:Record<string,string>={model:"the piano model",downloader:"the link downloader",deno:"YouTube support"};
@@ -43,7 +44,9 @@ export default function Converter({active,showPiano=true,onError}:{active:boolea
   const device=devices.includes(preferredDevice)?preferredDevice:devices.includes("cpu")?"cpu":devices[0]??"";
   const [setupSubmitting,setSetupSubmitting]=useState(false);
   const [lastLinkUsedDownloader,setLastLinkUsedDownloader]=useState(false);
-  const [sheet,setSheet]=useState("");const [sheetId,setSheetId]=useState("");const [lineMap,setLineMap]=useState<number[]>([]);
+  const [previewSheet,setPreviewSheet]=useState<SheetContent>();
+  const sheet=previewSheet?.text??"",sheetId=previewSheet?.sheets_filename??"";
+  const lineMap=previewSheet?.source?.line_chord_map;
   const [sheetColors,setSheetColors]=useState(true);const [sheetZoom,setSheetZoom]=useState(1);
   const [source,setSource]=useState("file");
   const [points,setPoints]=useState("[]");const [transpose,setTranspose]=useState(0);
@@ -94,11 +97,11 @@ export default function Converter({active,showPiano=true,onError}:{active:boolea
   },[retry]);
   useEffect(()=>{if(!ready||!active)return;const update=()=>void run(refresh);window.addEventListener("focus",update);update();return()=>window.removeEventListener("focus",update);},[ready,active]);
   const selectedRef=useRef(selected);selectedRef.current=selected;
-  function chooseMidi(filename:string){selectedRef.current=filename;generation.current++;setSelected(filename);setSheet("");setSheetId("");setLineMap([]);}
+  function chooseMidi(filename:string){selectedRef.current=filename;generation.current++;setSelected(filename);setPreviewSheet(undefined);}
   useEffect(()=>{if(!jobId)return;let disposed=false;let timer:ReturnType<typeof setTimeout>;async function poll(){try{const s=await converterRequest<Job>(`/api/status/${jobId}`);if(disposed)return;setJob(s);if(["completed","error","cancelled"].includes(s.status)){setJobId(null);await refresh();if(s.midi_name)chooseMidi(s.midi_name);return;}}catch(e){if(!disposed)onError(api.errorText(e));}if(!disposed)timer=setTimeout(()=>void poll(),500);}void poll();return()=>{disposed=true;clearTimeout(timer);};},[jobId]);
   function acceptSheet(value:SheetContent){
     if(value.source?.midi_filename!==selectedRef.current||(value.revision??0)<=sheetRevision.current)return;
-    sheetRevision.current=value.revision??0;setSheet(value.text??"");setSheetId(value.sheets_filename??"");setLineMap(value.source.line_chord_map);
+    sheetRevision.current=value.revision??0;setPreviewSheet(value);
     setSettings(s=>({...s,...value.source!.settings,always_open_float:s.always_open_float,compute_device:s.compute_device}));setPoints(JSON.stringify(gamePoints(value.source.settings)));
   }
   useEffect(()=>{let disposed=false;let stop=()=>{};void listen<SheetContent>("sheet-content",e=>{if(!disposed)acceptSheet(e.payload);}).then(f=>{if(disposed)f();else stop=f;});return()=>{disposed=true;stop();};},[]);
@@ -111,13 +114,29 @@ export default function Converter({active,showPiano=true,onError}:{active:boolea
     setting(key,value);
   }
   function manualPoints(){const value=JSON.parse(points) as {chord:number;value:number}[];if(!Array.isArray(value)||value.some(p=>!p||!Number.isInteger(p.chord)||p.chord<0||!Number.isInteger(p.value)||p.value < -50||p.value>50))throw new Error("Manual points need a chord index and value from −50 to 50.");return value;}
-  function sheetSettings(overrides:Values={}){return {...settings,...overrides,manual_transpose_points:manualPoints().map(p=>({...p,value:-p.value}))};}
+  function sheetSettings(overrides:Values={}){return {...settings,manual_transpose_points:pitchPoints(manualPoints()),...overrides};}
   async function saveSettings(){const saved=sheetSettings();await converterRequest("/api/settings",Object.fromEntries(Object.entries(saved).filter(([key])=>!visualizerSetting(key))));setSettings(saved);setMessage("Converter settings saved.");}
-  async function generateSheet(overrides:Values={},filename=selected){
+  async function generateSheet(overrides:Values={},filename=selected,expectedRevision:number|null=null){
     const request=++generation.current;
-    try{const value=await invoke<SheetContent>("generate_sheet",{midiFilename:filename,settings:sheetSettings(overrides),expectedRevision:null});
-      if(request===generation.current)acceptSheet(value);
+    try{const value=await invoke<SheetContent>("generate_sheet",{midiFilename:filename,settings:sheetSettings(overrides),expectedRevision});
+      if(request===generation.current){acceptSheet(value);return true;}
     }catch(e){if(request===generation.current&&selectedRef.current===filename)throw e;}
+  }
+  async function editPoints(edit:(points:Point[])=>Point[]){
+    return !!await run(async()=>{
+      const updated=edit(manualPoints());
+      if(!previewSheet?.source||previewSheet.revision==null){setPoints(JSON.stringify(updated));return true;}
+      if(Number(settings.quantize)!==Number(previewSheet.source.settings.quantize??defaults.quantize))
+        throw new Error("Generate the sheet with the current chord grouping before selecting a range.");
+      return generateSheet({manual_transpose_points:pitchPoints(updated)},selected,previewSheet.revision);
+    });
+  }
+  function applyRange(first:number,last:number,value:number){
+    const finalChord=previewSheet?.line_chord_spans?.filter(row=>row.length).at(-1)?.at(-1)?.chord??last;
+    return editPoints(points=>transposeRange(points,first,last,value,finalChord));
+  }
+  function addPoint(chord:number){
+    void editPoints(points=>[...points.filter(p=>p.chord!==chord),{chord,value:transpose}].sort((a,b)=>a.chord-b.chord));
   }
   function openSheet(filename:string){chooseMidi(filename);void run(async()=>{
     if(settings.always_open_float)await api.openOverlay("sheet");
@@ -239,10 +258,16 @@ export default function Converter({active,showPiano=true,onError}:{active:boolea
         <p className="help">{transposeHelp[settings.transpose_mode as keyof typeof transposeHelp]}</p>
         <div className="button-row"><button className="primary" disabled={!ready||busy||!selected} onClick={()=>void run(()=>generateSheet())}>Generate</button><button disabled={!sheetId||busy} onClick={()=>void exportFile(sheetId)}>Export</button><button disabled={!sheet||busy} onClick={()=>void run(async()=>{await api.openOverlay("sheet");})}>Float sheet</button></div>
         <SheetTools text={sheet} colored={sheetColors} onColored={setSheetColors} centered={!!settings.center_sheet_text} onCentered={v=>setting("center_sheet_text",v)} zoom={sheetZoom} onZoom={setSheetZoom} onError={onError}/>
-        <div className="sheet-output">{sheet?<SheetText text={sheet} colored={sheetColors} centered={!!settings.center_sheet_text} zoom={sheetZoom} lineAction={settings.transpose_mode==="manual"?i=>lineMap[i]!=null&&lineMap[i]>=0&&<button className="sheet-point-action" aria-label={`Add transpose at chord ${lineMap[i]}`} onClick={()=>void run(async()=>{const value=manualPoints();value.push({chord:lineMap[i],value:transpose});setPoints(JSON.stringify(value));})}>+</button>:undefined}/>:<p className="muted">Choose a MIDI above, then Generate.</p>}</div>
+        {sheet?<SheetRangeEditor revision={previewSheet?.revision} scrollClass="sheet-output" text={sheet} colored={sheetColors} centered={!!settings.center_sheet_text} zoom={sheetZoom}
+          disabled={busy} onError={onError} chordSpans={settings.transpose_mode==="manual"&&previewSheet?.source?.settings.transpose_mode==="manual"?previewSheet.line_chord_spans:undefined} onApply={applyRange}
+          lineAction={settings.transpose_mode==="manual"&&lineMap?i=>lineMap[i]!=null&&lineMap[i]>=0&&<button className="sheet-point-action" disabled={busy||!Number.isInteger(transpose)||Math.abs(transpose)>50} aria-label={`Add transpose at chord ${lineMap[i]}`} onClick={()=>addPoint(lineMap[i])}>+</button>:undefined}/>:<p className="muted">Choose a MIDI above, then Generate.</p>}
       </section><aside className="secondary-panel"><h2>Sheet settings</h2>
-        {settings.transpose_mode==="manual"&&<><div className="converter-options"><label className="field">Chord index (from 0)<input type="number" min="0" step="1" value={pointChord} onChange={e=>setPointChord(+e.target.value)}/></label><label className="field">Game transpose<input type="number" min="-50" max="50" step="1" value={transpose} onChange={e=>setTranspose(+e.target.value)}/></label></div><button disabled={!Number.isInteger(pointChord)||pointChord<0||!Number.isInteger(transpose)||transpose < -50||transpose > 50} onClick={()=>void run(async()=>setPoints(JSON.stringify([...manualPoints(),{chord:pointChord,value:transpose}])))}>Add transpose point</button><p className="help">Or use + beside a sheet line. Generate applies edits.</p>
-          {displayedPoints.map((point,i)=><div className="details-row transpose-point" key={i}><span>Chord {point.chord}</span><input aria-label={`Game transpose at chord ${point.chord}`} type="number" min="-50" max="50" step="1" value={point.value} onChange={e=>setPoints(JSON.stringify(displayedPoints.map((p,n)=>n===i?{...p,value:+e.target.value}:p)))}/><button className="sheet-point-action" aria-label={`Remove point ${i+1}`} onClick={()=>setPoints(JSON.stringify(displayedPoints.filter((_,n)=>n!==i)))}>×</button></div>)}
+        {settings.transpose_mode==="manual"&&<><div className="converter-options"><label className="field">Chord index (from 0)<input type="number" min="0" step="1" value={pointChord} onChange={e=>setPointChord(+e.target.value)}/></label><label className="field">Game transpose<input type="number" min="-50" max="50" step="1" value={transpose} onChange={e=>setTranspose(+e.target.value)}/></label></div><button disabled={busy||!Number.isInteger(pointChord)||pointChord<0||!Number.isInteger(transpose)||Math.abs(transpose)>50} onClick={()=>addPoint(pointChord)}>Add transpose point</button>
+          {displayedPoints.map((point,i)=><div className="details-row transpose-point" key={`${selected}-${point.chord}-${i}`}><span>Chord {point.chord}</span>
+            {previewSheet?<TransposeInput value={point.value} chord={point.chord} busy={busy} onError={onError}
+              onCommit={value=>editPoints(points=>points.map((p,n)=>n===i?{...p,value}:p))}/>:
+              <input aria-label={`Game transpose at chord ${point.chord}`} type="number" min="-50" max="50" step="1" value={point.value} onChange={e=>setPoints(JSON.stringify(displayedPoints.map((p,n)=>n===i?{...p,value:+e.target.value}:p)))}/>}
+            <button className="sheet-point-action" disabled={busy} aria-label={`Remove point ${i+1}`} onClick={()=>void editPoints(points=>points.filter((_,n)=>n!==i))}>×</button></div>)}
           <details className="converter-advanced"><summary>Advanced point import</summary><label className="field">Manual points (chord / value JSON)<textarea value={points} onChange={e=>setPoints(e.target.value)}/></label></details></>}
         <div className="sheet-timing"><h3>Tempo & timing</h3>
           <label className="toggle"><input type="checkbox" disabled={busy} checked={!!settings.show_bpm_changes_as_comments} onChange={e=>sheetOption("show_bpm_changes_as_comments",e.target.checked)}/>Show BPM & tempo changes</label>

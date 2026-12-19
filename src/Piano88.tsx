@@ -21,6 +21,7 @@ export const codeToHid = (code: string): number | null => {
   if (code === "Digit0") return 39;
   if (/^F([1-9]|1[0-2])$/.test(code)) return +code.slice(1)+57;
   if (/^F(1[3-9]|2[0-4])$/.test(code)) return +code.slice(1)+91;
+  if (/^Numpad[1-9]$/.test(code)) return +code.slice(6)+88;
   return (
     (
       {
@@ -40,6 +41,10 @@ export const codeToHid = (code: string): number | null => {
         Comma: 54,
         Period: 55,
         Slash: 56,
+        Home: 74,
+        PageUp: 75,
+        End: 77,
+        PageDown: 78,
         ArrowRight: 79,
         ArrowLeft: 80,
         ArrowDown: 81,

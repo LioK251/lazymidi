@@ -41,11 +41,23 @@
 .monitor-window .monitor-controls {margin:6px 0 0;flex:none;}
 .monitor-window .monitor-controls button {flex:1 1 0;min-width:0;min-height:28px;padding:4px 6px;font-size:12px;}
 .monitor-window [role=alert] {margin:4px 0 0;line-height:13px;font-size:11px;flex:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-.sheet-scroll {overflow:auto;flex:1;min-height:0;padding:12px 0;}
+.sheet-scroll {overflow:auto;flex:1;min-height:0;padding:12px 0;overflow-anchor:none;}
+.sheet-scroll .sheet-text {min-height:calc(100% + var(--follow-offset,0px));}
 .sheet-text {font-family:Consolas,"Courier New",monospace;line-height:1.85;}
 .sheet-line {display:flex;align-items:center;gap:8px;min-height:1.85em;}
 .sheet-line > span {flex:1;min-width:0;white-space:pre-wrap;overflow-wrap:anywhere;}
 .sheet-centered .sheet-line > span {text-align:center;}
+.sheet-line[aria-current="step"] {background:#284138;box-shadow:inset 3px 0 #9ae8ba;}
+.sheet-line[aria-current="step"] .sheet-transpose {color:#bcf5d2;padding-inline-start:8px;}
+.sheet-range-selectable {position:relative;}
+.sheet-output.sheet-range-selectable {min-height:112px;}
+.sheet-range-tools {position:absolute;z-index:1;display:flex;gap:5px;padding:5px;max-width:100%;background:var(--surface);border:1px solid var(--border);box-shadow:0 4px 14px #0008;}
+.sheet-range-tools input {width:5.5em;padding-inline:6px;}
+.sheet-range-tools button {padding-inline:8px;}
+.sheet-range-selectable .sheet-line > span {user-select:none;}
+button.sheet-note,button.sheet-note:hover,button.sheet-note:active {background:transparent;border:0;border-radius:3px;color:inherit;font:inherit;padding:0;min-height:0;vertical-align:baseline;user-select:none;cursor:pointer;}
+button.sheet-note:hover,button.sheet-note[aria-pressed="true"] {background:#355047;}
+button.sheet-note:focus-visible {outline:1px solid var(--accent);outline-offset:1px;}
 .sheet-chord {display:inline;}
 .sheet-extended {font-weight:900;text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:3px;}
 .sheet-comment {color:var(--muted);font-style:italic;}

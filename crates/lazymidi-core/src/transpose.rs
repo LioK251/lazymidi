@@ -141,6 +141,13 @@ impl Status {
         self.selected = index;
         Ok(())
     }
+    pub(crate) fn load_sheet(&mut self, config: &Config) -> Result<Option<(u64, u16, u8)>> {
+        if self.busy || self.editing {
+            return Err("Wait for the current transpose to finish.".into());
+        }
+        self.select(0, config)?;
+        self.step(0, config)
+    }
     pub fn step(&mut self, delta: i8, config: &Config) -> Result<Option<(u64, u16, u8)>> {
         if !self.armed || self.editing || self.busy {
             return Ok(None);
@@ -197,6 +204,31 @@ impl Status {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sheet_pickup_preserves_pause_and_advances_only_idle_output() {
+        let c = Config {
+            sequence: vec![4, -3],
+            up: Some(82),
+            down: Some(81),
+            ..Config::default()
+        };
+        let mut status = Status {
+            selected: 1,
+            ..Status::default()
+        };
+        assert_eq!(status.load_sheet(&c).unwrap(), None);
+        assert_eq!(status.selected, 0);
+        assert!(!status.armed);
+        status.sync(7).unwrap();
+        status.arm(true, &c).unwrap();
+        assert_eq!(status.load_sheet(&c).unwrap(), Some((1, 81, 3)));
+        assert!(status.armed);
+        assert!(status.load_sheet(&c).is_err());
+        status.progress(1, 3, true, None);
+        assert_eq!(status.load_sheet(&c).unwrap(), None);
+        status.editing = true;
+        assert!(status.load_sheet(&c).is_err());
+    }
     #[test]
     fn resume_aligns_selected_entry_and_clears_errors() {
         let c = Config {
