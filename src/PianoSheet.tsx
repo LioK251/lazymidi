@@ -36,6 +36,12 @@ export default function PianoSheet({content,revision,zoom,busy,active=true,onZoo
   const timeline=useMemo(()=>({midi,timing:content.timing??[],times:content.timing?.map(point=>point.time)??[],beats:content.timing?.map(point=>point.beat)??[]}),[midi,content.timing]);
   const timelineRef=useRef(timeline);timelineRef.current=timeline;
 
+  useEffect(()=>{
+    const panel=container.current;
+    const manual=()=>setFollow(false);
+    panel?.addEventListener("manual-scroll",manual);
+    return ()=>panel?.removeEventListener("manual-scroll",manual);
+  },[]);
   function updateCursor(time:number){
     clock.current=time;
     const osmd=renderer.current,scroller=container.current;

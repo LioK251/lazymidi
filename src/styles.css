@@ -73,10 +73,15 @@ button.sheet-note:focus-visible {outline:1px solid var(--accent);outline-offset:
 .sheet-view-options {position:relative;margin-left:auto;}
 .sheet-view-options > summary {cursor:pointer;min-height:34px;display:flex;align-items:center;gap:8px;padding:6px 10px;border:1px solid var(--border);background:var(--panel);list-style:none;}
 .sheet-view-options > summary::-webkit-details-marker {display:none;}
-.sheet-view-options > summary::after {content:"▾";color:var(--muted);}
+.sheet-view-options > summary::after {content:"\25BE";color:var(--muted);}
 .sheet-view-options > summary:hover {background:var(--control-hover);border-color:var(--control-hover-border);}
 .sheet-view-panel {position:absolute;right:0;top:calc(100% + 6px);z-index:2;width:224px;max-width:calc(100vw - 24px);padding:12px;display:flex;flex-direction:column;gap:12px;background:var(--panel);border:1px solid var(--border);}
+.sheet-view-panel {max-height:calc(100vh - 130px);overflow:auto;width:260px;}
 .sheet-view-panel label {justify-content:space-between;}
+.scroll-binding {display:flex;align-items:center;gap:6px;width:288px;max-width:100%;padding-left:26px;font-size:13px;}
+.scroll-binding span {flex:1;white-space:nowrap;}
+.scroll-binding button {min-width:0;padding:4px 8px;overflow-wrap:anywhere;}
+.scroll-binding button:first-of-type {width:108px;}
 .sheet-view-panel label:has(input[type=checkbox]) {flex-direction:row-reverse;}
 .sheet-legend {flex-basis:100%;line-height:2;}
 .sheet-legend > span {display:inline-block;margin:4px 16px 0 0;font-family:Consolas,monospace;white-space:pre;}
@@ -623,7 +628,7 @@ main {
   list-style: none;
 }
 .advanced summary:before {
-  content: "›";
+  content: "\203A";
   display: inline-block;
   transform: rotate(0);
   margin-right: -8px;
@@ -938,7 +943,21 @@ main {
 .settings-module-group {display:flex;flex-direction:column;align-items:flex-start;gap:6px;}
 .settings-module-group + .settings-module-group {margin-top:16px;padding-top:12px;border-top:1px solid var(--border);}
 .settings-module-group .toggle {display:flex;max-width:100%;}
-.settings-dependent {padding-left:26px;}
+.settings-dependent {display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding-left:26px;max-width:100%;}
+.area-picker {width:min(1180px,96vw);max-width:96vw;max-height:96vh;padding:0;border:1px solid var(--border);background:var(--surface);color:inherit;}
+.area-picker::backdrop {background:#000a;}
+.area-picker .split {grid-template-columns:minmax(0,1fr) 258px;}
+.area-picker .secondary-panel > .button-row {margin:auto 0 0;padding-top:12px;}
+.area-picker .primary-panel > .help {margin-bottom:0;}
+.area-stage,.area-detail {display:grid;place-items:center;background:var(--panel);min-height:280px;}
+.area-detail {min-height:138px;margin-bottom:6px;}
+.area-message {text-align:center;color:var(--muted);}
+.area-preview {position:relative;cursor:crosshair;touch-action:none;user-select:none;width:fit-content;max-width:100%;overflow:hidden;}
+.area-preview img {display:block;max-width:100%;max-height:calc(94vh - 154px);}
+.area-preview span {position:absolute;cursor:move;outline:2px solid var(--accent);box-shadow:0 0 0 3px #111,0 0 0 2000px #0008;}
+.area-preview i {position:absolute;right:-5px;bottom:-5px;width:11px;height:11px;border:1px solid var(--surface);background:var(--accent);cursor:nwse-resize;}
+.area-zoom {position:relative;overflow:hidden;}
+.area-zoom img {position:absolute;max-width:none;}
 .settings-module-status {margin:0 0 0 26px;}
 .settings .control-block > .toggle {display:flex;margin:8px 0;}
 .sheet-mode-switch {display:flex;align-items:center;gap:8px;flex:none;margin-bottom:8px;}

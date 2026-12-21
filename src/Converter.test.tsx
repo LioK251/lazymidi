@@ -61,7 +61,15 @@ beforeEach(()=>{
   });
 });
 afterEach(()=>{cleanup();vi.clearAllMocks();});
-const waitForConverter=()=>waitFor(()=>expect((screen.getByRole("button",{name:"Choose audio or video"}) as HTMLButtonElement).disabled).toBe(false));
+const localFile=()=>fireEvent.click(screen.getByRole("button",{name:"Local file"}));
+const waitForConverter=()=>{localFile();return waitFor(()=>expect((screen.getByRole("button",{name:"Choose audio or video"}) as HTMLButtonElement).disabled).toBe(false));};
+it("opens Convert with Media link first and selected",async()=>{
+  await act(async()=>{render(<Converter active onError={vi.fn()}/>);});
+  const buttons=within(screen.getByRole("group",{name:"Conversion source"})).getAllByRole("button");
+  expect(buttons.map(b=>b.textContent)).toEqual(["Media link","Local file"]);
+  expect(buttons[0].getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByLabelText("Media link")).toBeTruthy();
+});
 function advancedOptions(){
   const summary=screen.getByText("Advanced options");
   const details=summary.closest("details")!;
@@ -144,6 +152,7 @@ it("uses CPU when a saved CUDA preference is unavailable without overwriting it"
   vi.mocked(invoke).mockImplementation(async(command,args)=>(args as {path?:string})?.path==="/api/settings"?{compute_device:"cuda"}:original(command,args));
   await act(async()=>{render(<Converter active onError={vi.fn()}/>);});
   expect((advancedOptions().getByLabelText("Preferred device") as HTMLSelectElement).value).toBe("cuda");
+  localFile();
   expect(screen.getByText(/Currently using CPU/)).toBeTruthy();
   await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Choose audio or video"}));});
   expect(invoke).toHaveBeenCalledWith("converter_pick",{kind:"media",device:"cpu"});
@@ -176,6 +185,7 @@ it.each(["cuda","mps"])("uses the checked %s capability and keeps an unavailable
   first.unmount();supported=false;
   await act(async()=>{render(<Converter active onError={vi.fn()}/>);});
   expect((advancedOptions().getByLabelText("Preferred device") as HTMLSelectElement).value).toBe(gpu);
+  localFile();
   expect(screen.getByText(/Currently using CPU/)).toBeTruthy();
   expect(vi.mocked(invoke).mock.calls.some(([,a])=>(a as {path?:string;body?:unknown})?.path==="/api/settings"&&(a as {body?:unknown}).body)).toBe(false);
 });
@@ -190,6 +200,7 @@ it("installs CPU on demand, reports progress and permits retry after cancellatio
   });
   await act(async()=>{render(<Converter active onError={vi.fn()}/>);});
   expect(screen.getByText("Advanced options").closest("details")!.open).toBe(false);
+  localFile();
   await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Set up audio conversion"}));});
   expect(invoke).toHaveBeenCalledWith("converter_install",{variant:"cpu"});
   expect((screen.getByRole("progressbar") as HTMLProgressElement).value).toBe(12*1024**2);
@@ -223,6 +234,7 @@ it("uses the library and can import a MuseScore MIDI without model or download t
   });
   await act(async()=>{render(<Converter active onError={vi.fn()}/>);});
   expect((screen.getByRole("button",{name:"Import MIDI"}) as HTMLButtonElement).disabled).toBe(false);
+  localFile();
   expect(screen.getByRole("button",{name:"Set up audio conversion"})).toBeTruthy();
   fireEvent.click(screen.getByRole("button",{name:"Media link"}));
   fireEvent.change(screen.getByLabelText("Media link"),{target:{value:"https://www.youtube.com/watch?v=test"}});
@@ -298,6 +310,7 @@ it("reports a failed component setup while retaining a working transcription dev
   vi.mocked(invoke).mockImplementation(async(command,args)=>command==="converter_status"?nativeStatus(["cpu"],{error:"Model validation failed"}):original(command,args));
   await act(async()=>{render(<Converter active onError={vi.fn()}/>);});
   expect(await screen.findByText("Model validation failed")).toBeTruthy();
+  localFile();
   expect((screen.getByRole("button",{name:"Choose audio or video"}) as HTMLButtonElement).disabled).toBe(false);
 });
 it("opens the reusable visualizer from the preview without a duplicate Visualizer button",async()=>{
@@ -422,6 +435,7 @@ it.each([false,true])("generates the completed conversion's MIDI from Make sheet
     return original(command,args);
   });
   await act(async()=>{render(<Converter active onError={vi.fn()}/>);});
+  localFile();
   await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Choose audio or video"}));});
   const result=await screen.findByRole("status");
   await act(async()=>{fireEvent.click(within(result).getByRole("button",{name:"QWERTY"}));});
@@ -433,6 +447,7 @@ it.each([false,true])("generates the completed conversion's MIDI from Make sheet
 });
 it("rejects malformed manual points before submitting a conversion",async()=>{
   const error=vi.fn();await act(async()=>{render(<Converter active onError={error}/>);});
+  localFile();
   await screen.findByRole("button",{name:"Choose audio or video"});
   fireEvent.click(screen.getByRole("button",{name:"Sheets"}));
   fireEvent.change(screen.getByLabelText("MIDI"),{target:{value:"test.mid"}});
@@ -498,6 +513,7 @@ it("can retry failed startup without remounting and keeps actions disabled until
   });
   await act(async()=>{render(<Converter active onError={vi.fn()}/>);});
   expect(await screen.findByText("Could not start the converter.")).toBeTruthy();
+  localFile();
   expect((screen.getByRole("button",{name:"Choose audio or video"}) as HTMLButtonElement).disabled).toBe(true);
   await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Retry startup"}));});
   await waitFor(()=>expect((screen.getByRole("button",{name:"Choose audio or video"}) as HTMLButtonElement).disabled).toBe(false));
@@ -524,6 +540,7 @@ it("does not offer a Visualizer tab before setup",async()=>{
   const original=vi.mocked(invoke).getMockImplementation()!;
   vi.mocked(invoke).mockImplementation(async(command,args)=>command==="converter_status"?nativeStatus([],{},null):original(command,args));
   await act(async()=>{render(<Converter active onError={vi.fn()}/>);});
+  localFile();
   expect(screen.getByRole("button",{name:"Set up audio conversion"})).toBeTruthy();
   expect(screen.queryByRole("button",{name:"Choose audio or video"})).toBeNull();
   expect(screen.queryByRole("button",{name:"Visualizer"})).toBeNull();

@@ -5,13 +5,77 @@ import type {SheetContent} from "./converter-api";
 import Overlay from "./Overlay";
 import * as api from "./backend";
 
+let scrollEvent:(event:{payload:number})=>void=()=>{};
 let sheetEvent:(event:{payload:SheetContent})=>void=()=>{};
 let loadingEvent:(event:{payload:{revision:number;working:boolean;error?:string}})=>void=()=>{};
 vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn(),isTauri:()=>false}));
 vi.mock("./PianoSheet",()=>({default:({content,active=true}:{content:{midi_filename:string};active?:boolean})=><div hidden={!active}>Piano score {content.midi_filename}</div>}));
-vi.mock("@tauri-apps/api/event",()=>({listen:vi.fn(async(name,listener)=>{if(name==="sheet-content")sheetEvent=listener;if(name==="sheet-loading")loadingEvent=listener;return()=>{};})}));
+vi.mock("@tauri-apps/api/event",()=>({listen:vi.fn(async(name,listener)=>{if(name==="sheet-scroll")scrollEvent=listener;if(name==="sheet-content")sheetEvent=listener;if(name==="sheet-loading")loadingEvent=listener;return()=>{};})}));
 beforeEach(()=>localStorage.clear());
 afterEach(()=>{cleanup();vi.restoreAllMocks();vi.clearAllMocks();});
+
+it("leaves page turns off for old views, moves a full page and releases both keys when disabled",async()=>{
+  localStorage.setItem("lazymidi.sheet-view.v1",JSON.stringify({zoom:1.5}));
+  const initial=api.initialState();
+  vi.spyOn(api,"getState").mockResolvedValue(initial);
+  let publish:(state:api.Snapshot)=>void=()=>{};
+  vi.spyOn(api,"subscribe").mockImplementation(async listener=>{publish=listener;return()=>{};});
+  const apply=async(enabled:boolean)=>act(async()=>{initial.state_sequence++;initial.settings.page_scroll={enabled,next:"PageDown",previous:"PageUp"};publish(api.clone(initial));});
+  vi.mocked(invoke).mockImplementation(async cmd=>cmd==="get_sheet"?{text:Array(23).fill("abc").join("\n")}:undefined);
+  await act(async()=>{render(<Overlay kind="sheet"/>);});
+  fireEvent.click(screen.getByText("View"));
+  expect(screen.queryByText(/Page (Scroll|turn) shortcuts/i)).toBeNull();
+  expect(invoke).not.toHaveBeenCalledWith("sheet_shortcuts",expect.anything());
+  await apply(true);
+  expect(invoke).toHaveBeenLastCalledWith("sheet_shortcuts",{keys:["PageDown","PageUp"]});
+  const panel=document.querySelector<HTMLElement>(".sheet-scroll")!;
+  Object.defineProperty(panel,"clientHeight",{value:400,configurable:true});
+  panel.querySelectorAll(".sheet-line").forEach((line,i)=>{
+    vi.spyOn(line,"getBoundingClientRect").mockImplementation(()=>new DOMRect(0,i*40-panel.scrollTop,100,40));
+  });
+  scrollEvent({payload:1});
+  expect(panel.scrollTop).toBe(400);
+  scrollEvent({payload:1});
+  expect(panel.scrollTop).toBe(800);
+  scrollEvent({payload:1});
+  expect(panel.scrollTop).toBe(800);
+  scrollEvent({payload:-1});
+  expect(panel.scrollTop).toBe(400);
+  scrollEvent({payload:-1});
+  expect(panel.scrollTop).toBe(0);
+  Object.defineProperty(panel,"clientHeight",{value:419});
+  scrollEvent({payload:1});
+  expect(panel.scrollTop).toBe(400);
+  scrollEvent({payload:-1});
+  expect(panel.scrollTop).toBe(0);
+  await apply(false);
+  expect(invoke).toHaveBeenLastCalledWith("sheet_shortcuts",{keys:[null,null]});
+  scrollEvent({payload:1});
+  expect(panel.scrollTop).toBe(0);
+});
+it("returns to the same notes with fractional row heights and pixel-rounded scrolling",async()=>{
+  localStorage.setItem("lazymidi.sheet-view.v1",JSON.stringify({scrollEnabled:true,scrollDown:"PageDown",scrollUp:"PageUp"}));
+  vi.mocked(invoke).mockImplementation(async cmd=>cmd==="get_sheet"?{text:Array(173).fill("a b c").join("\n")}:undefined);
+  await act(async()=>{render(<Overlay kind="sheet"/>);});
+  const panel=document.querySelector<HTMLElement>(".sheet-scroll")!;
+  let y=0;
+  Object.defineProperties(panel,{clientHeight:{value:699},scrollTop:{get:()=>y,set:(value:number)=>{y=Math.round(value);}}});
+  const stride=33.296875;
+  panel.querySelectorAll(".sheet-line").forEach((line,i)=>{
+    vi.spyOn(line,"getBoundingClientRect").mockImplementation(()=>new DOMRect(0,12+i*stride-y,500,stride));
+  });
+  const pages=[0];
+  for(let i=0;i<8;i++){
+    scrollEvent({payload:1});
+    expect(y).toBeGreaterThan(pages[i]+699-stride-1);
+    expect(y).toBeLessThanOrEqual(pages[i]+700);
+    pages.push(y);
+  }
+  for(const previous of pages.slice(0,-1).reverse()){
+    scrollEvent({payload:-1});
+    expect(y).toBe(previous);
+  }
+});
 
 it("honors the Piano preference on open and during live settings updates without discarding the score",async()=>{
   const state=api.initialState();state.settings.show_converter=true;state.settings.show_piano_button=false;
@@ -121,29 +185,52 @@ it("keeps sheet controls working and reports unavailable preference storage",asy
   expect(screen.getByRole("alert").textContent).toBe("Could not save sheet view settings.");
 });
 
+it("shows the signed target during detection without fetching the sheet",async()=>{
+  const state=api.initialState();
+  state.settings.detect_transposition=true;
+  const profile=state.settings.profiles.find(p=>p.id===state.settings.selected_profile)!;
+  profile.transpose.sequence=[9,-3];
+  Object.assign(state.transpose,{armed:true,busy:true,detecting:true,selected:1,current:null,target:-3});
+  vi.spyOn(api,"getState").mockResolvedValue(state);
+  await act(async()=>{render(<Overlay kind="monitor"/>);});
+  expect(screen.getByTitle("Target transposition").textContent).toBe("-3");
+  const command=vi.spyOn(api,"command").mockResolvedValue(state);
+  await act(async()=>{
+    for(const name of ["Next","Next","Previous"])fireEvent.click(screen.getByRole("button",{name}));
+  });
+  expect(command.mock.calls.map(([cmd])=>cmd.action)).toEqual(["next","next","previous"]);
+  expect(vi.mocked(invoke).mock.calls.some(([name])=>name==="get_sheet")).toBe(false);
+});
+
+it("keeps the monitor quiet when automatic detection is paused",async()=>{
+  vi.mocked(invoke).mockResolvedValue({text:""});
+  const state=api.initialState();
+  state.settings.detect_transposition=true;
+  state.transpose.error="Unreadable";
+  vi.spyOn(api,"getState").mockResolvedValue(state);
+  await act(async()=>{render(<Overlay kind="monitor"/>);});
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByRole("button",{name:"Resume"})).toBeNull();
+});
+
 it("shows only the centered performance controls below monitor values and clears old errors",async()=>{
   vi.mocked(invoke).mockResolvedValue({text:""});
   const state=api.initialState();state.settings.profiles.find(p=>p.id===state.settings.selected_profile)!.transpose={...api.defaultTranspose(),sequence:[4,-3],up:82,down:81};
   vi.spyOn(api,"getState").mockResolvedValue(state);
   state.transpose.current=0;state.transpose.armed=true;
-  let fail=true;const command=vi.spyOn(api,"command").mockImplementation(async request=>{
+  let fail=true;const command=vi.spyOn(api,"command").mockImplementation(async ()=>{
     if(fail)throw new Error("Old setup error");
-    if(request.action==="toggle")state.transpose.armed=!state.transpose.armed;
     state.state_sequence++;return api.clone(state);
   });
   await act(async()=>{render(<Overlay kind="monitor"/>);});
-  expect([...document.querySelectorAll(".monitor-controls button")].map(b=>b.textContent)).toEqual(["Previous","Pause","Next"]);
+  expect([...document.querySelectorAll(".monitor-controls button")].map(b=>b.textContent)).toEqual(["Previous","Next"]);
   expect(screen.queryByRole("status")).toBeNull();expect(screen.queryByText("Ready")).toBeNull();
   expect(screen.queryByRole("button",{name:"Confirm & Resume"})).toBeNull();expect(screen.queryByLabelText("Current game value")).toBeNull();
   await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Next"}));});expect(screen.getByRole("alert").textContent).toContain("Old setup error");
   fail=false;await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Previous"}));});
   expect(command).toHaveBeenCalledWith({type:"transpose",action:"previous"});
-  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Pause"}));});
-  expect(command).toHaveBeenLastCalledWith({type:"transpose",action:"toggle"});
-  expect(document.querySelector(".monitor-values strong")?.textContent).toBe("4");
+  expect(screen.queryByRole("button",{name:"Pause"})).toBeNull();
   expect(screen.queryByRole("alert")).toBeNull();
-  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Resume"}));});
-  expect(screen.getByRole("button",{name:"Pause"})).toBeTruthy();
 });
 
 it("keeps a newly sent sheet when the initial get_sheet reply arrives late",async()=>{
@@ -200,11 +287,11 @@ it("colors floating sheets and applies the native stay-on-top control",async()=>
   expect(send).toHaveBeenCalledWith([-2]);
 });
 
-it("disables monitor resume until Up and Down are configured",async()=>{
+it("disables both step controls until Up and Down are configured",async()=>{
   vi.mocked(invoke).mockResolvedValue({text:""});vi.spyOn(api,"getState").mockResolvedValue(api.initialState());
   await act(async()=>{render(<Overlay kind="monitor"/>);});
-  expect((screen.getByRole("button",{name:"Resume"}) as HTMLButtonElement).disabled).toBe(true);
-  expect(screen.getByRole("button",{name:"Resume"}).getAttribute("title")).toBe("Assign Up/Down in Transposer.");
+  for(const name of ["Previous","Next"])
+    expect(screen.getByRole<HTMLButtonElement>("button",{name}).disabled).toBe(true);
 });
 
 it.each([
@@ -224,19 +311,6 @@ it.each([
   await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Transposer"}));});
   expect(screen.queryByRole("alert")).toBeNull();
   expect(send).toHaveBeenCalledWith([4,-3,-3,2]);
-});
-
-it("allows automatic zero-baseline recovery from the monitor without manual sync",async()=>{
-  vi.mocked(invoke).mockResolvedValue({text:""});
-  const state=api.initialState();state.transpose.current=null;
-  state.settings.profiles.find(p=>p.id===state.settings.selected_profile)!.transpose={...api.defaultTranspose(),up:82,down:81};
-  vi.spyOn(api,"getState").mockResolvedValue(state);
-  const command=vi.spyOn(api,"command").mockResolvedValue(state);
-  await act(async()=>{render(<Overlay kind="monitor"/>);});
-  const resume=screen.getByRole("button",{name:"Resume"}) as HTMLButtonElement;
-  expect(resume.disabled).toBe(false);
-  await act(async()=>{fireEvent.click(resume);});
-  expect(command).toHaveBeenCalledWith({type:"transpose",action:"toggle"});
 });
 
 it("regenerates floating modes and commits inline game values with opposite pitch signs",async()=>{

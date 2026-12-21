@@ -6,6 +6,7 @@ import UpdateNotice from "./UpdateNotice";
 import { listen } from "@tauri-apps/api/event";
 import * as api from "./backend";
 import Converter from "./Converter";
+import DisplayArea from "./DisplayArea";
 import Transposer from "./Transposer";
 import Piano88, { AnalogResponse, keyLabel } from "./Piano88";
 export { keyLabel } from "./Piano88";
@@ -89,6 +90,35 @@ function Toggle({
     </label>
   );
 }
+function PageScrollShortcuts({value,change,onError}:{value:api.PageScroll;change:(keys:api.PageScroll)=>void;onError:(message:string)=>void}){
+  const [record,setRecord]=useState<"next"|"previous"|null>(null);
+  const reason=useRef(Symbol("page-scroll"));
+  useEffect(()=>{
+    if(!record)return;
+    const id=reason.current;
+    void api.pauseOutput(id,true).catch(e=>onError(api.errorText(e)));
+    return ()=>{void api.pauseOutput(id,false).catch(e=>onError(api.errorText(e)));};
+  },[record]);
+  return <>
+    <Toggle label="Page Scroll Shortcuts" checked={value.enabled} onChange={enabled=>{setRecord(null);change({...value,enabled});}}/>
+    {value.enabled&&(["next","previous"] as const).map(key=>{
+      const label=key==="next"?"Next Page":"Previous Page";
+      return <div key={key} className="scroll-binding"><span>{label}</span>
+        <button aria-label={"Record "+label} onClick={()=>setRecord(key)} onBlur={()=>setRecord(null)} onKeyDown={e=>{
+          if(record!==key)return;
+          e.preventDefault();e.stopPropagation();
+          if(e.code==="Escape"){setRecord(null);return;}
+          if(!e.code||e.repeat||/^(Shift|Meta|Control|Alt)(Left|Right)$/.test(e.code))return;
+          const text=api.shortcutName(e);
+          if(text===value[key==="next"?"previous":"next"]){onError("Page scroll shortcuts must differ.");return;}
+          onError("");change({...value,[key]:text});setRecord(null);
+        }}>{record===key?"Press key…":value[key]||"Record"}</button>
+        <button aria-label={"Clear "+label} disabled={!value[key]} onClick={()=>change({...value,[key]:""})}>×</button>
+      </div>;
+    })}
+  </>;
+}
+
 function Status({
   active,
   children,
@@ -136,6 +166,7 @@ export default function App() {
     (p) => p.id === state.settings.selected_profile,
   )!;
   const working = draft ?? state.settings;
+  const [legacyScroll] = useState(api.legacyPageScroll);
   const workingProfile = working.profiles.find(
     (p) => p.id === working.selected_profile,
   )!;
@@ -519,7 +550,7 @@ export default function App() {
                           <button disabled={busy} className="primary" onClick={() => run(() => applySettings(draft, draftRevision))}>
                             Apply analog settings
                           </button>
-                          <button disabled={busy} onClick={() => setDraft(null)}>Discard draft</button>
+                          <button disabled={busy} onClick={() => setDraft(null)}>Discard Draft</button>
                         </div>
                       )}
                     </>
@@ -591,7 +622,7 @@ export default function App() {
                   <h2>Keyboard output</h2>
                   <Status active={state.qwerty_enabled}>
                     {state.qwerty_pending
-                      ? "Checking permissions…"
+                      ? state.analog_pending ? "Starting analog input…" : "Checking permissions…"
                       : state.qwerty_enabled
                         ? state.paused
                           ? "Paused"
@@ -601,8 +632,8 @@ export default function App() {
                 </div>
                 <Toggle
                   label="MIDI → QWERTY"
-                  checked={state.qwerty_enabled}
-                  disabled={busy || state.qwerty_pending}
+                  checked={state.qwerty_enabled || state.qwerty_pending}
+                  disabled={busy}
                   onChange={(enabled) => send("qwerty", { enabled })}
                 />
                 <p className="help">
@@ -656,7 +687,7 @@ export default function App() {
                       Apply routes
                     </button>
                     <button onClick={() => setDraft(null)}>
-                      Discard draft
+                      Discard Draft
                     </button>
                   </div>
                 )}
@@ -1055,7 +1086,7 @@ export default function App() {
                       setLearn(null);
                     }}
                   >
-                    Discard draft
+                    Discard Draft
                   </button>
                 </div>
               </aside>
@@ -1336,21 +1367,28 @@ export default function App() {
               <div className="section-heading">
                 <h1>Settings</h1>
                 <div className="button-row settings-actions">
-                  <button className="primary" disabled={!draft||busy} onClick={()=>run(()=>applySettings(draft!,draftRevision))}>Apply settings</button>
-                  <button disabled={!draft} onClick={()=>setDraft(null)}>Discard draft</button>
+                  <button className="primary" disabled={!draft||busy} onClick={()=>run(()=>applySettings(draft!,draftRevision))}>Apply Settings</button>
+                  <button disabled={!draft} onClick={()=>setDraft(null)}>Discard Draft</button>
                 </div>
               </div>
               <div className="control-block">
                 <h2>Modules</h2>
                 <div className="settings-module-group" role="group" aria-label="Discord settings">
                 <Toggle label="Discord Rich Presence" checked={working.discord_presence} onChange={v=>editSettings(s=>{s.discord_presence=v;})} />
-                <div className="settings-dependent"><Toggle label="Show Get button" checked={working.discord_get_button} disabled={!working.discord_presence} onChange={v=>editSettings(s=>{s.discord_get_button=v;})} /></div>
+                <div className="settings-dependent"><Toggle label="Show Get Button" checked={working.discord_get_button} disabled={!working.discord_presence} onChange={v=>editSettings(s=>{s.discord_get_button=v;})} /></div>
                 {state.presence&&<p className="help settings-module-status">{state.presence}</p>}
                 </div>
                 <div className="settings-module-group" role="group" aria-label="Optional tabs">
-                <Toggle label="Transposer tab" checked={working.show_transposer} onChange={v=>editSettings(s=>{s.show_transposer=v;})} />
-                <Toggle label="Converter tab" checked={working.show_converter} onChange={v=>editSettings(s=>{s.show_converter=v;})} />
-                <div className="settings-dependent"><Toggle label="Show Piano button" checked={working.show_piano_button} disabled={!working.show_converter} onChange={v=>editSettings(s=>{s.show_piano_button=v;})} /></div>
+                <Toggle label="Transposer Tab" checked={working.show_transposer} onChange={v=>editSettings(s=>{s.show_transposer=v;})} />
+                {working.show_transposer&&<div className="settings-dependent">
+                  <Toggle label="Detect In-Game Transposition" checked={working.detect_transposition} onChange={v=>editSettings(s=>{s.detect_transposition=v;})}/>
+                  {working.detect_transposition&&<DisplayArea area={working.transpose_area} change={area=>editSettings(s=>{s.transpose_area=area;})}/>}
+                </div>}
+                <Toggle label="Convert Tab" checked={working.show_converter} onChange={v=>editSettings(s=>{s.show_converter=v;})} />
+                <div className="settings-dependent">
+                  <Toggle label="Show Piano Button" checked={working.show_piano_button} disabled={!working.show_converter} onChange={v=>editSettings(s=>{s.show_piano_button=v;})} />
+                  <PageScrollShortcuts value={working.page_scroll??legacyScroll} onError={setError} change={keys=>editSettings(s=>{s.page_scroll=keys;})}/>
+                </div>
                 </div>
               </div>
               <div className="control-block">
@@ -1364,12 +1402,12 @@ export default function App() {
                   target="_blank"
                   rel="noreferrer"
                 >
-                  Official installation instructions ↗
+                  Official Installation Instructions ↗
                 </a>
                 <label className="field">
-                  Custom absolute SDK library path
+                  Custom Absolute SDK Library Path
                   <input
-                    placeholder="Use automatic SDK detection"
+                    placeholder="Use Automatic SDK Detection"
                     value={working.sdk_path ?? ""}
                     onChange={(e) =>
                       editSettings((s) => (s.sdk_path = e.target.value || null))
@@ -1386,10 +1424,10 @@ export default function App() {
                       })
                     }
                   >
-                    Choose library
+                    Choose Library
                   </button>
                   <button disabled={busy} onClick={() => send("refresh")}>
-                    Check installation
+                    Check Installation
                   </button>
                 </div>
                 <div className="details-row">
@@ -1399,7 +1437,7 @@ export default function App() {
                   </span>
                 </div>
                 <label className="field">
-                  Analog polling
+                  Analog Polling
                   <select
                     value={working.polling_hz}
                     onChange={(e) =>
@@ -1414,7 +1452,7 @@ export default function App() {
                   </select>
                 </label>
                 <Toggle
-                  label="Polyphonic aftertouch"
+                  label="Polyphonic Aftertouch"
                   checked={working.aftertouch}
                   onChange={(checked) =>
                     editSettings((s) => (s.aftertouch = checked))
@@ -1422,7 +1460,7 @@ export default function App() {
                 />
               </div>
               <div className="control-block">
-                <h2>Keyboard output permissions</h2>
+                <h2>Keyboard Output Permissions</h2>
                 <p>
                   Windows: run the target at the same integrity level. Normal
                   lazymidi cannot send input to elevated applications.
@@ -1444,19 +1482,19 @@ export default function App() {
             <aside className="secondary-panel">
               <h2>Diagnostics</h2>
               <div className="details-row">
-                <span className="muted">Events received</span>
+                <span className="muted">Events Received</span>
                 <span>{state.received}</span>
               </div>
               <div className="details-row">
-                <span className="muted">Fault recoveries</span>
+                <span className="muted">Fault Recoveries</span>
                 <span>{state.dropped}</span>
               </div>
               <div className="details-row">
-                <span className="muted">SDK version</span>
+                <span className="muted">SDK Version</span>
                 <span>{state.sdk_version ?? "Not loaded"}</span>
               </div>
               <div className="details-row">
-                <span className="muted">Output backend</span>
+                <span className="muted">Output Backend</span>
                 <span>{state.keyboard_backend}</span>
               </div>
               <button
@@ -1468,10 +1506,10 @@ export default function App() {
                   })
                 }
               >
-                Export diagnostics
+                Export Diagnostics
               </button>
               <div className="control-block">
-                <h2>Startup & recovery</h2>
+                <h2>Startup & Recovery</h2>
                 <p className="help">
                   Player mode, devices, profiles, and routes are remembered.
                   Analog input and generated keys start off. Invalid settings
@@ -1489,7 +1527,7 @@ export default function App() {
                   delivery of releases.
                 </p>
                 <button onClick={() => send("panic")}>
-                  Release all output
+                  Release All Output
                 </button>
               </div>
             </aside>

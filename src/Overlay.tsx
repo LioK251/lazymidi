@@ -30,6 +30,44 @@ function savedView():SheetView{
   }catch{return defaultView;}
 }
 
+function turnPage(panel:HTMLElement,direction:number){
+  const height=panel.clientHeight;
+  const target=panel.scrollTop+direction*height;
+  const lines=panel.querySelector(".sheet-text")?.children;
+  if(!lines?.length||target<=0){
+    if(lines?.length)panel.style.removeProperty("--follow-offset");
+    panel.scrollTop=Math.max(0,target);
+    return;
+  }
+  const origin=panel.getBoundingClientRect().top-panel.scrollTop;
+  // Only measure the rows at page boundaries, including wrapped chord lines.
+  const rowEdge=(y:number,up=false)=>{
+    let lo=0,hi=lines.length;
+    while(lo<hi){
+      const mid=(lo+hi)>>>1;
+      if(lines[mid].getBoundingClientRect().bottom-origin<=y+0.5)lo=mid+1;
+      else hi=mid;
+    }
+    if(lo===lines.length)return null;
+    const row=lines[lo].getBoundingClientRect();
+    const start=row.top-origin;
+    const lineHeight=parseFloat(getComputedStyle(lines[lo]).lineHeight)||row.height;
+    const stride=row.height/Math.max(1,Math.round(row.height/lineHeight));
+    const edge=up?Math.ceil((y-start-0.5)/stride):Math.floor((y-start+0.5)/stride);
+    return start+Math.max(0,edge)*stride;
+  };
+  // scrollTop can round fractional line heights. Start from the exact row
+  // so going back a page returns to the same notes.
+  const current=rowEdge(panel.scrollTop);
+  const offset=current===null?0:current-panel.scrollTop;
+  const next=rowEdge(target+(Math.abs(offset)<=0.5?offset:0),direction<0);
+  if(next===null)return;
+  const top=(next-panel.scrollTop)*direction>0.5?next:target;
+  // Give a short final page room to start at the top, as for transpose headings.
+  panel.style.setProperty("--follow-offset",top+"px");
+  panel.scrollTop=top;
+}
+
 export default function Overlay({kind}:{kind:string}) {
   const [state,setState]=useState(api.initialState());
   const [sheet,setSheet]=useState<SheetContent>({text:""});const sheetRef=useRef(sheet);sheetRef.current=sheet;
@@ -44,10 +82,12 @@ export default function Overlay({kind}:{kind:string}) {
   const [editNotice,setEditNotice]=useNotice();
   const [importManual,setImportManual]=useState(false);
   const [exporting,setExporting]=useState(false);
-  const statusError=useNoticeText(state.transpose.error);
+  const statusError=useNoticeText(state.settings.detect_transposition?null:state.transpose.error);
   function changeView(changes:Partial<SheetView>){
     const next={...viewRef.current,...changes};viewRef.current=next;setView(next);
-    try{localStorage.setItem(viewKey,JSON.stringify(next));}catch{setError("Could not save sheet view settings.");}
+    // Keep old page keys available until the user saves them in Settings.
+    const legacy=state.settings.page_scroll?null:api.legacyPageScroll();
+    try{localStorage.setItem(viewKey,JSON.stringify({...next,...(legacy?{scrollEnabled:legacy.enabled,scrollDown:legacy.next,scrollUp:legacy.previous}:{})}));}catch{setError("Could not save sheet view settings.");}
   }
   function applyTop(newTop:boolean){topQueue.current=topQueue.current.then(()=>invoke<void>("overlay_options",{kind,top:newTop})).catch(e=>setError(api.errorText(e)));}
   useEffect(()=>{if(kind==="sheet")applyTop(viewRef.current.top);},[kind]);
@@ -57,20 +97,20 @@ export default function Overlay({kind}:{kind:string}) {
     const failed=(e:unknown)=>{if(!disposed)setError(api.errorText(e));};
     void api.getState().then(accept).catch(failed);void api.subscribe(accept).then(f=>{if(disposed)f();else stop=f;}).catch(failed);
     let receivedSheet=false;
-    void listen<typeof sheet>("sheet-content",e=>{receivedSheet=true;if(!disposed)setSheet(p=>(e.payload.revision??0)>=(p.revision??0)?e.payload:p);}).then(async f=>{
+    if(kind==="sheet")void listen<typeof sheet>("sheet-content",e=>{receivedSheet=true;if(!disposed)setSheet(p=>(e.payload.revision??0)>=(p.revision??0)?e.payload:p);}).then(async f=>{
       if(disposed){f();return;}sheetStop=f;
       const initial=await invoke<typeof sheet>("get_sheet");
       if(!disposed)setSheet(p=>!receivedSheet||(initial.revision??0)>(p.revision??0)?initial:p);
     }).catch(failed);
-    return ()=>{disposed=true;stop();sheetStop();};},[]);
+    return ()=>{disposed=true;stop();sheetStop();};},[kind]);
   const config=state.settings.profiles.find(p=>p.id===state.settings.selected_profile)!.transpose;const sequence=config.sequence;
   const status=state.transpose;
   const bindingsReady=config.up!==null&&config.down!==null;
   useEffect(()=>{if(kind==="monitor"&&bindingsReady&&status.current!==null)setError("");},[kind,bindingsReady,status.current,status.armed]);
   const accept=(s:api.Snapshot)=>setState(p=>s.state_sequence>=p.state_sequence?s:p);
-  async function command(action:string){if(busy)return;setBusy(true);setError("");
+  async function command(action:string){setError("");
     try{accept(await api.command({type:"transpose",action}));}
-    catch(e){setError(api.errorText(e));}finally{setBusy(false);}
+    catch(e){setError(api.errorText(e));}
   }
   async function sendTransposes(values:number[]){setBusy(true);setError("");try{accept(await api.sendTransposeSequence(values));}catch(e){setError(api.errorText(e));}finally{setBusy(false);}}
   const options=(newTop:boolean)=>{changeView({top:newTop});applyTop(newTop);};
@@ -91,6 +131,51 @@ export default function Overlay({kind}:{kind:string}) {
   },[kind]);
   const piano=sheet.mode==="piano"?sheet.piano:undefined;
   if(piano)retainedPiano.current={content:piano,revision:sheet.revision??0};
+  const [legacyScroll]=useState(api.legacyPageScroll);
+  const {enabled:scrollEnabled,next:scrollDown,previous:scrollUp}=state.settings.page_scroll??legacyScroll;
+  const scrollActive=kind==="sheet"&&scrollEnabled&&!busy&&!state.transpose.editing;
+  const localKeys=useRef(new Set<string>());
+  const page=useRef<(direction:number)=>void>(()=>{});
+  page.current=(direction)=>{
+    if(!scrollActive||!(direction>0?scrollDown:scrollUp)||document.hasFocus()&&document.activeElement?.matches("input:not([type=checkbox]),textarea,select,[contenteditable=true]"))return;
+    const panel=piano?document.querySelector<HTMLElement>(".piano-score-scroll"):scroll.current;
+    if(panel){
+      if(piano)panel.dispatchEvent(new Event("manual-scroll"));
+      turnPage(panel,direction);
+    }
+  };
+  useEffect(()=>{
+    if(kind!=="sheet")return;
+    const subscriptions=[
+      listen<number>("sheet-scroll",e=>page.current(e.payload)),
+      listen<string>("sheet-shortcut-error",e=>setError(e.payload)),
+      listen("sheet-shortcut-reset",()=>localKeys.current.clear()),
+      listen<string>("sheet-shortcut-local",e=>{
+        localKeys.current.add(e.payload);
+        setError(e.payload+" is unavailable globally. Focus the sheet to turn pages.");
+      })
+    ];
+    return ()=>{for(const stop of subscriptions)void stop.then(f=>f());};
+  },[kind]);
+  const registered=useRef(false);
+  useEffect(()=>{
+    const keys=scrollActive?[scrollDown||null,scrollUp||null]:[null,null];
+    if(!keys.some(Boolean)&&!registered.current)return;
+    registered.current=keys.some(Boolean);
+    localKeys.current.clear();
+    void invoke("sheet_shortcuts",{keys}).catch(e=>setError(api.errorText(e)));
+  },[scrollActive,scrollDown,scrollUp]);
+  useEffect(()=>{
+    if(!scrollActive)return;
+    const keydown=(event:KeyboardEvent)=>{
+      const key=api.shortcutName(event);
+      if(!localKeys.current.has(key)||event.target instanceof Element&&event.target.closest("input,textarea,select,[contenteditable=true]"))return;
+      event.preventDefault();
+      if(!event.repeat)page.current(key===scrollDown?1:-1);
+    };
+    window.addEventListener("keydown",keydown,true);
+    return ()=>window.removeEventListener("keydown",keydown,true);
+  },[scrollActive,scrollDown]);
   const midiFilename=sheet.source?.midi_filename??piano?.midi_filename;
   const title=[piano?"Piano":"QWERTY",midiFilename&&displayName(midiFilename.replace(/\.(mid|midi)$/i,"")).trim()].filter(Boolean).join(" · ");
   async function changeMode(mode:"piano"|"qwerty",pianoOptions:PianoOptions={},filename=midiFilename){
@@ -210,8 +295,8 @@ export default function Overlay({kind}:{kind:string}) {
     }catch(e){setError(api.errorText(e));}finally{setExporting(false);}
   }
   return <div className={`aux-window ${kind==="monitor"?"monitor-window":""}`}><TitleBar label={kind==="monitor"?"Monitor":title} onError={setError}/><div className="overlay" style={{opacity}}>{kind==="monitor"?<>
-    <div className="monitor-values"><span>{sequence[(status.selected+sequence.length-1)%sequence.length]}</span><strong title={status.armed?undefined:"Selected step on Resume"}>{status.target??(status.armed?status.current:sequence[status.selected])??"—"}</strong><span>{sequence[(status.selected+1)%sequence.length]}</span></div>
-    <div className="button-row monitor-controls"><button disabled={busy||!status.armed||status.busy||status.editing} onClick={()=>void command("previous")}>Previous</button><button title={!bindingsReady?"Assign Up/Down in Transposer.":undefined} disabled={busy||(!status.armed&&(!bindingsReady||status.editing))} onClick={()=>void command("toggle")}>{status.armed?"Pause":"Resume"}</button><button disabled={busy||!status.armed||status.busy||status.editing} onClick={()=>void command("next")}>Next</button></div>
+    <div className="monitor-values"><span>{sequence[(status.selected+sequence.length-1)%sequence.length]}</span><strong title={status.busy?"Target transposition":status.armed?undefined:"Selected step"} aria-busy={status.busy}>{status.target??(status.armed?status.current:sequence[status.selected])??"—"}</strong><span>{sequence[(status.selected+1)%sequence.length]}</span></div>
+    <div className="button-row monitor-controls" title={!bindingsReady?"Assign Up/Down in Transposer.":undefined}><button disabled={!status.armed||status.editing} onClick={()=>void command("previous")}>Previous</button><button disabled={!status.armed||status.editing} onClick={()=>void command("next")}>Next</button></div>
   </>:<>
     <div className="sheet-mode-switch" role="group" aria-label="Sheet format"><button aria-pressed={!piano} disabled={busy} onClick={()=>{if(piano)void changeMode("qwerty");}}>QWERTY</button>{state.settings.show_piano_button&&<button aria-pressed={!!piano} disabled={busy||!state.settings.show_converter} onClick={()=>{if(!piano)void changeMode("piano");}}>Piano</button>}{busy&&<span role="status">Working…</span>}</div>
     {retainedPiano.current&&<Suspense fallback={piano?<p role="status">Loading piano viewer…</p>:null}><PianoSheet content={retainedPiano.current.content} revision={retainedPiano.current.revision} active={!!piano} zoom={zoom} onZoom={zoom=>changeView({zoom})} busy={busy} onOpen={()=>void openMidi()} onGenerate={options=>void changeMode("piano",options)} onError={setError} viewOptions={viewOptions}/></Suspense>}

@@ -19,7 +19,7 @@ export default function Transposer({state,profile,save,send,busy}: {
   const [error,setError]=useState("");
   const config=profile.transpose;
   const status=state.transpose;
-  const statusError=useNoticeText(status.error);
+  const statusError=useNoticeText(state.settings.detect_transposition?null:status.error);
   useEffect(()=>{setSequence(null);setEditingIndex(null);setError("");},[profile.id]);
   function commitSequence(values:number[]){
     setSequence(null);
@@ -110,8 +110,8 @@ export default function Transposer({state,profile,save,send,busy}: {
       <div className="control-block"><h2>Performance shortcuts</h2>{([['next_shortcut','Next'],['previous_shortcut','Previous'],['pause_shortcut','Pause / Resume']] as const).map(([key,label])=><div className="shortcut-binding" key={key}><label className="field">{label}<input placeholder="Unassigned" value={config[key]??""} onChange={e=>save(p=>{p.transpose[key]=e.target.value||null;})}/></label><button aria-label={`Record ${label} shortcut`} onClick={()=>{setCapture(key);void api.pauseOutput(captureReason.current,true);}} onBlur={stopCapture} onKeyDown={e=>captureKey(e,key)}>{capture===key?"Press shortcut…":"Record"}</button><button aria-label={`Clear ${label} shortcut`} disabled={!config[key]} onClick={()=>save(p=>{p.transpose[key]=null;})}>×</button></div>)}</div>
       {error&&<p role="alert" className="notice error">{error}</p>}
     </section>
-    <aside className="secondary-panel"><h2>Game state</h2><div className="transpose-current">{status.target??status.current??"—"}</div><p role="status">{status.busy?`Changing… ${status.completed} / ${status.total}` : status.armed?"Armed":"Paused"}</p>
-      <p className="help">Tracks from 0. Open Float monitor and Resume to play. Shortcuts work only while the monitor is visible; closing or minimizing pauses Transposer.</p>
+    <aside className="secondary-panel"><h2>Game state</h2><div className="transpose-current">{status.target??status.current??"—"}</div><p role="status">{status.detecting?"Reading Roblox…":status.busy?`Changing… ${status.completed} / ${status.total}` : status.armed?"Armed":"Paused"}</p>
+      <p className="help">{state.settings.detect_transposition?"Automatically focuses Roblox and reads the blue display.":"Tracks from 0."} Opening or restoring Float monitor starts Transposer. Closing or minimizing it pauses transposition.</p>
       {statusError&&<p className="notice error" role="alert">{statusError}</p>}
       <div className="button-row"><button onClick={()=>void api.openOverlay("monitor").catch(e=>setError(api.errorText(e)))}>Float monitor</button><button onClick={()=>void api.openOverlay("sheet").catch(e=>setError(api.errorText(e)))}>Float sheet</button></div>
     </aside>

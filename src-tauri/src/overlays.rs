@@ -9,6 +9,7 @@ use std::{
 };
 use tauri::{Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
+pub static START_MONITOR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static GEOMETRY_CACHE: Mutex<Option<(PathBuf, BTreeMap<String, Geometry>)>> = Mutex::new(None);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -29,7 +30,7 @@ fn load_geometry(path: &Path) -> BTreeMap<String, Geometry> {
 }
 fn minimum_size(kind: &str) -> (f64, f64) {
     match kind {
-        "monitor" => (260., 130.),
+        "monitor" => (224., 110.),
         "visualizer" => (900., 620.),
         _ => (320., 190.),
     }
@@ -161,6 +162,9 @@ pub async fn open_overlay(app: tauri::AppHandle, kind: String) -> Result<(), Err
     if let Some(window) = app.get_webview_window(&kind) {
         window.show().map_err(|e| e.to_string())?;
         window.unminimize().map_err(|e| e.to_string())?;
+        if kind == "monitor" {
+            START_MONITOR.store(true, Ordering::Release);
+        }
         if kind == "visualizer" || kind == "sheet" {
             window
                 .emit(&format!("{kind}-visibility"), true)
@@ -171,7 +175,7 @@ pub async fn open_overlay(app: tauri::AppHandle, kind: String) -> Result<(), Err
     let saved = load_geometry(&geometry_path(&app));
     let minimum = minimum_size(&kind);
     let size = match kind.as_str() {
-        "monitor" => minimum,
+        "monitor" => (260., 130.),
         "visualizer" => (1120., 760.),
         _ => (700., 500.),
     };
@@ -183,6 +187,7 @@ pub async fn open_overlay(app: tauri::AppHandle, kind: String) -> Result<(), Err
     .title(format!("lazymidi · {kind}"))
     .decorations(cfg!(target_os = "macos"))
     .resizable(true)
+    .visible(kind != "monitor")
     .inner_size(size.0, size.1)
     .min_inner_size(minimum.0, minimum.1)
     .always_on_top(kind != "visualizer")
@@ -199,6 +204,22 @@ pub async fn open_overlay(app: tauri::AppHandle, kind: String) -> Result<(), Err
     if kind == "visualizer" {
         if let Err(error) = watch_video_downloads(&window) {
             eprintln!("Could not watch Visualizer downloads: {error}");
+        }
+    }
+    if kind == "monitor" {
+        // Let Windows apply the frameless shadow before measuring the client area.
+        window.show().map_err(|e| e.to_string())?;
+        #[cfg(windows)]
+        {
+            let scale = window.scale_factor().map_err(|e| e.to_string())?;
+            let inner = window.inner_size().map_err(|e| e.to_string())?;
+            let outer = window.outer_size().map_err(|e| e.to_string())?;
+            window
+                .set_min_size(Some(tauri::PhysicalSize::new(
+                    (minimum.0 * scale).round() as u32 + outer.width.saturating_sub(inner.width),
+                    (minimum.1 * scale).round() as u32 + outer.height.saturating_sub(inner.height),
+                )))
+                .map_err(|e| e.to_string())?;
         }
     }
     if let Some(g) = saved.get(&kind) {
@@ -238,6 +259,9 @@ pub async fn open_overlay(app: tauri::AppHandle, kind: String) -> Result<(), Err
             window.maximize().map_err(|e| e.to_string())?;
         }
     }
+    if kind == "monitor" {
+        START_MONITOR.store(true, Ordering::Release);
+    }
     save_geometry(&window.as_ref().window());
     Ok(())
 }
@@ -245,7 +269,7 @@ pub fn save_geometry(window: &tauri::Window) {
     if !["monitor", "sheet", "visualizer"].contains(&window.label()) {
         return;
     }
-    if window.is_minimized().unwrap_or(true) {
+    if !window.is_visible().unwrap_or(false) || window.is_minimized().unwrap_or(true) {
         return;
     }
     let maximized = window.is_maximized().unwrap_or(false);
@@ -279,8 +303,11 @@ pub fn save_geometry(window: &tauri::Window) {
         if saved.get(window.label()) == Some(&geometry) {
             return;
         }
-        saved.insert(window.label().into(), geometry);
-        let _ = lazymidi_core::config::atomic_save(&path, saved);
+        let mut next = saved.clone();
+        next.insert(window.label().into(), geometry);
+        if lazymidi_core::config::atomic_save(&path, &next).is_ok() {
+            *saved = next;
+        }
     }
 }
 pub fn save_all(app: &tauri::AppHandle) {
@@ -689,9 +716,16 @@ mod tests {
         g.scale = Some(1.25);
         assert_eq!(restored_size("sheet", &g, 1.5, (3840, 2160)), (1200, 720));
         assert_eq!(restored_size("monitor", &g, 1.5, (3840, 2160)), (1200, 720));
+        g.width = 328;
+        g.height = 119;
+        g.scale = Some(1.);
+        assert_eq!(restored_size("monitor", &g, 1., (1920, 1080)), (328, 119));
+        g.width = 235;
+        g.height = 79;
+        assert_eq!(restored_size("monitor", &g, 1., (1920, 1080)), (235, 110));
         g.width = 0;
         g.height = 0;
-        assert_eq!(restored_size("monitor", &g, 1.5, (3840, 2160)), (390, 195));
+        assert_eq!(restored_size("monitor", &g, 1.5, (3840, 2160)), (336, 165));
         assert_eq!(restored_size("sheet", &g, 1.5, (3840, 2160)), (480, 285));
     }
 

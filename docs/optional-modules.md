@@ -5,7 +5,7 @@ Settings. Musical input runs independently of these modules.
 
 ## Discord
 
-Settings → Discord Rich Presence and Show Get button default on. The application
+Settings → Discord Rich Presence and Show Get Button default on. The application
 ID is `1558322430781563022`; Get points to https://github.com/LioK251/lazymidi.
 Enable activity sharing in Discord. Presence reports Ready or connected active
 sources, never song names, media links, history or paths. Discord absence is a
@@ -23,28 +23,63 @@ Pause/Resume bindings use Tauri shortcut syntax, for example `Ctrl+Shift+F9`.
 Bindings are initially unassigned; registration conflicts appear as errors.
 Shortcuts are registered only while Float monitor is visible and not minimized.
 Closing, minimizing or disabling the monitor pauses Transposer and cancels
-pending transpose output. Reopening or restoring it leaves Transposer paused.
+pending transpose output. Opening or restoring the monitor starts Transposer
+automatically when both game keys are assigned. The Pause/Resume shortcut
+remains available. The monitor starts at 260 × 130 and remembers its size,
+down to 224 × 110. It shows the values and Previous and Next buttons.
 
-Game tracking starts automatically at 0, without a manual Sync control. Start the
-game at transpose 0, then use the monitor or Pause/Resume shortcut. Float monitor
-starts at 260 × 130 and remembers its size when reopened. It keeps the values and
-centered Previous / Pause / Next
-controls, without a scrollbar, status line or current-value editor. Press Resume
-after opening or restoring the monitor. Resume applies
+With detection off, start the game at transpose 0. Opening the monitor applies
 the selected sequence entry before Next/Previous advance. Selecting a
 sequence button only selects an editor position. Perform changes using global
 shortcuts or Float monitor while the game is foreground. Next/Previous wrap,
 and send only the difference from the tracked current value. This controls
 the game; it does not transpose internal notes or change analog Shift Amount.
 
+**Settings → Transposer Tab → Detect In-Game Transposition** is off by default.
+Enable it and choose **Apply Settings**. LazyMIDI reads the blue Visual Pianos
+display when you open or resume the monitor, use Next or Previous, or switch
+sheets while the monitor is active. LazyMIDI requests keyboard focus for
+the running game. On Windows it puts Roblox back behind the windows covering
+it. Leave the blue display visible to avoid the Windows capture border.
+When another window covers the display, Windows may show a colored outline
+while LazyMIDI reads the game behind that window. Your keystrokes then go
+to Roblox, even if another app is visible on top. Click that app before typing.
+If multiple games are open, select one first.
+
+Each tap advances the selection immediately. If several taps arrive while
+a change is in progress, the next keys take you straight to the latest step.
+A fresh reading that matches the last confirmed display can start a step
+immediately. Changed values and checks after output require two fresh
+matching reads. For example, −4 in the game and +2 in the
+sheet sends six Up presses. LazyMIDI sends the full difference without stopping
+at zero or between keyboard batches. It then reads the game again and
+corrects any missed presses. It stops
+when the game reaches the target, stops responding, or moves in an unexpected
+direction. A piano can have a narrower range than the sheet editor.
+LazyMIDI automatically checks again if a frame is
+missing or the value changes. If it still cannot confirm a value, or if focus
+changes, it pauses silently without sending transpose keys.
+
+The first read searches the game window. Later reads check the cached area first.
+**Select Display Area** previews the running game without switching away from Settings.
+When the reader finds a panel, it highlights it and shows its value. Otherwise,
+drag around the entire blue display, including Transposition and Volume.
+Check the enlarged crop, drag the box to move it or drag its corner to resize.
+With the preview selected, arrow keys move one pixel and Shift + arrows resize.
+**Refresh Preview** takes a new snapshot. Choose **Use Area**, then **Apply Settings**.
+The reader checks the value again before correcting missed presses.
+**Reset Area** restores automatic search. Only the manual coordinates are saved.
+Captures stay in memory on your computer. macOS requires Screen Recording access.
+Linux needs an X11 or XWayland game window with detectable foreground status.
+
 The keyboard worker delivers ordered down/up pairs without fixed waits, in batches
 of up to eight pulses, servicing music and cancellation between batches. Windows
 uses native batching. The requested target appears while delivery is pending;
 confirmed progress is tracked separately. Cancelling, Panic or partial output failure pauses
-transposition and marks tracking unknown. Reset the game transpose to 0 before
-resuming; tracking then restarts from 0. OS delivery cannot prove that a game
-accepted a command. Manual changes in-game cannot be detected; restart lazymidi
-with the game at 0 to reset tracking.
+transposition and marks tracking unknown. With detection off, reset the game
+transpose to 0 before resuming. Restart lazymidi at game value 0 after changing
+it manually. With detection on, Resume reads the game again. OS delivery alone
+cannot confirm whether a game accepted a command.
 Profile sequence/bindings survive duplication and import/export; armed state
 and tracked current value do not.
 
@@ -71,7 +106,7 @@ Global shortcuts use the Windows/macOS/X11 backend; native Wayland is unsupporte
 
 ## Converter
 
-Enable **Converter tab** in **Settings → Modules** and choose **Apply settings**.
+Enable **Convert Tab** in **Settings → Modules** and choose **Apply Settings**.
 Your library, MIDI imports, QWERTY sheets, Piano notation and the visualizer
 are available as soon as the tab opens. Previous library files, history,
 settings, SoundFonts and backgrounds use the same storage locations.
@@ -154,7 +189,7 @@ restore the standard model for that device in **Advanced options**.
 
 ### Conversion and library
 
-Use **Local file** for audio/video or **Media link** for supported YouTube,
+Convert opens with **Media link** selected. Use **Local file** for audio/video or **Media link** for supported YouTube,
 TikTok, Discord attachment and MuseScore score links. The browser extension can
 queue up to eight outstanding jobs and show each job in its popup. One job
 runs at a time. Cancel removes a waiting job immediately or stops the active
@@ -188,7 +223,7 @@ Piano and Visualizer share the selected SoundFont. Closing either window keeps
 its font loaded until the app exits, as does switching sheets or songs. Each
 viewer initializes its own audio engine on first use.
 
-**Settings → Modules → Show Piano button** defaults on. Turn it off and apply
+**Settings → Modules → Show Piano Button** defaults on. Turn it off and apply
 settings to hide Piano in Convert and the floating viewer. Library cards keep
 the same compact Sheet, Export and × row either way. An already loaded score stays open.
 
@@ -220,7 +255,7 @@ the edit.
 automatically loads the latest VP sheet's transpose headings when visible,
 including edits from Convert and Sheet Viewer. A changed sequence replaces the
 active profile's sequence and starts at its first step. A paused monitor shows
-the selected step and waits for **Resume**. An armed monitor stays armed.
+the selected step until resumed by shortcut or reopened. An armed monitor stays armed.
 Use **Transposer** to open the monitor or explicitly restart the sequence.
 While Transposer is armed, the Sheet Viewer follows the active
 step of a matching sequence. You can scroll ahead with the mouse wheel.
@@ -228,8 +263,19 @@ The next step brings its heading to the top even if you've scrolled past it.
 The game's transpose keys won't scroll the sheet while it's following.
 After clicking the viewer, return focus to the game before playing.
 Pausing leaves your reading position in place.
-Use **View → Follow Transposer** to turn scrolling off. The viewer remembers
-your preference.
+Use **View → Follow Transposer** to turn automatic scrolling off.
+
+In **Settings → Modules**, find **Page Scroll Shortcuts** under **Convert Tab**.
+This option starts off. Turn it on, record **Next Page** and optionally
+**Previous Page**, then choose **Apply Settings**. The shortcuts work with
+the Sheet Viewer open, even when the game has keyboard focus. Each press moves
+one visible page in text, images or Piano. Text pages start on the first
+unfinished line. Turning shortcuts off keeps the saved keys. Choose keys
+separate from generated notes, pedals, velocity, transpose controls and shortcuts.
+Minimizing or closing the viewer releases the shortcuts. If the OS cannot
+register a global shortcut, use it while the sheet has focus. Manual scrolling
+stops Piano playback following. In QWERTY mode the next active transpose heading
+still aligns when Follow Transposer is on.
 
 Notation is automatic; freely timed performances and dense arrangements may
 need editing in a notation program. MIDI does not preserve the published score's

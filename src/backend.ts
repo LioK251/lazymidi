@@ -32,7 +32,7 @@ export interface Binding {
   modifiers?: number[];
 }
 export interface TransposeConfig { sequence: number[]; up: number | null; down: number | null; next_shortcut: string | null; previous_shortcut: string | null; pause_shortcut: string | null }
-export interface TransposeStatus { current: number | null; selected: number; armed: boolean; busy: boolean; target: number | null; completed: number; total: number; editing: boolean; error: string | null }
+export interface TransposeStatus { detecting?: boolean; current: number | null; selected: number; armed: boolean; busy: boolean; target: number | null; completed: number; total: number; editing: boolean; error: string | null }
 export const defaultTranspose = (): TransposeConfig => ({sequence:[0],up:null,down:null,next_shortcut:null,previous_shortcut:null,pause_shortcut:null});
 export interface Profile {
   id: string;
@@ -48,6 +48,16 @@ export interface Profile {
   sostenuto_hid: number | null;
   transpose: TransposeConfig;
 }
+export interface PageScroll { enabled:boolean; next:string; previous:string }
+export function legacyPageScroll():PageScroll {
+  try {
+    const v=JSON.parse(localStorage.getItem("lazymidi.sheet-view.v1")??"{}");
+    return {enabled:v?.scrollEnabled===true,next:typeof v?.scrollDown==="string"?v.scrollDown:"",previous:typeof v?.scrollUp==="string"?v.scrollUp:""};
+  } catch {return {enabled:false,next:"",previous:""};}
+}
+export function shortcutName(e:Pick<KeyboardEvent,"ctrlKey"|"altKey"|"shiftKey"|"metaKey"|"code">){
+  return [e.ctrlKey&&"Ctrl",e.altKey&&"Alt",e.shiftKey&&"Shift",e.metaKey&&"Super",e.code].filter(Boolean).join("+");
+}
 export interface Settings {
   version: number;
   selected_profile: string;
@@ -62,8 +72,11 @@ export interface Settings {
   discord_presence: boolean;
   discord_get_button: boolean;
   show_transposer: boolean;
+  detect_transposition: boolean;
+  transpose_area: [number,number,number,number] | null;
   show_converter: boolean;
   show_piano_button: boolean;
+  page_scroll: PageScroll|null;
 }
 export interface Step {
   notes: { note: number; velocity: number }[];
@@ -184,8 +197,10 @@ export function initialState(): Snapshot {
       discord_presence: true,
       discord_get_button: true,
       show_transposer: true,
+      detect_transposition:false, transpose_area:null,
       show_converter: false,
       show_piano_button: true,
+      page_scroll: null,
     },
     inputs: [],
     outputs: [],
@@ -260,13 +275,19 @@ export async function nativeSmokeReady(enabled: boolean, overlays = false, conve
       for(let wait=0;wait<40&&(await getState()).transpose.armed;wait++)await new Promise(resolve=>setTimeout(resolve,25));
       if((await getState()).transpose.armed||!await monitor.isMinimized())throw new Error("Minimizing the monitor did not pause Transposer.");
       await openOverlay("monitor");
-      if((await getState()).transpose.armed)throw new Error("Restoring the monitor unexpectedly resumed Transposer.");
-      await command({type:"transpose",action:"arm"});
+      async function checkStarted(){
+        for(let i=0;i<40;i++){
+          if((await getState()).transpose.armed)return;
+          await new Promise(resolve=>setTimeout(resolve,25));
+        }
+        throw new Error("Monitor did not start Transposer.");
+      }
+      await checkStarted();
       await monitor.close();
       for(let wait=0;wait<40&&(await WebviewWindow.getByLabel("monitor")||(await getState()).transpose.armed);wait++)await new Promise(resolve=>setTimeout(resolve,25));
       if((await getState()).transpose.armed)throw new Error("Closing the monitor did not pause Transposer.");
       await openOverlay("monitor");
-      if((await getState()).transpose.armed)throw new Error("Reopening the monitor unexpectedly resumed Transposer.");
+      await checkStarted();
       const reopenedSize=await (await WebviewWindow.getByLabel("monitor"))?.innerSize();
       if(reopenedSize?.width!==size.width||reopenedSize.height!==size.height)throw new Error("Reopening the monitor did not restore its size.");
       await openOverlay("sheet");
@@ -294,6 +315,11 @@ export async function nativeSmokeReady(enabled: boolean, overlays = false, conve
       await invoke("overlay_sheet",{text:"Transpose by: -3\na\nTranspose by: -3 (+0)\nb",path:null});
       await new Promise(resolve=>setTimeout(resolve,150));
       await checkMonitorSequence([0,2],false);
+      // Leave keys unbound before opening on a nonzero target in the isolated smoke test.
+      const paused=await getState();
+      const off=clone(paused.settings);
+      off.profiles.find(p=>p.id===off.selected_profile)!.transpose={...defaultTranspose(),sequence:[0,2]};
+      await command({type:"settings",settings:off,expected_revision:paused.revision});
       await openOverlay("monitor");
       await checkMonitorSequence([-3,-3],false);
     }
@@ -386,7 +412,7 @@ export async function command(command: Command): Promise<Snapshot> {
     case "settings": {
       const before=clone(preview.settings);
       const after=clone(command.settings as Settings);
-      const normalized=(s:Settings)=>({...s,discord_presence:false,discord_get_button:false,show_transposer:false,show_converter:false,show_piano_button:false,profiles:s.profiles.map(p=>({...p,transpose:defaultTranspose()}))});
+      const normalized=(s:Settings)=>({...s,discord_presence:false,discord_get_button:false,show_transposer:false,detect_transposition:false,transpose_area:null,show_converter:false,show_piano_button:false,page_scroll:null,profiles:s.profiles.map(p=>({...p,transpose:defaultTranspose()}))});
       if (JSON.stringify(normalized(before))!==JSON.stringify(normalized(after))) preview.qwerty_enabled=false;
       preview.settings = clone(command.settings as Settings);
       preview.revision++;

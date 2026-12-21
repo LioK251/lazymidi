@@ -62,7 +62,10 @@ impl Snapshot {
             .map(|location| location.display_name());
         Self {
             presence: "Waiting".into(),
-            transpose: crate::transpose::Status::default(),
+            transpose: crate::transpose::Status {
+                auto_detect: settings.detect_transposition,
+                ..Default::default()
+            },
             state_sequence: 0,
             latency: None,
             revision: 0,
@@ -111,6 +114,11 @@ pub enum Command {
         action: String,
         value: Option<i8>,
         index: Option<usize>,
+    },
+    #[serde(skip)]
+    Detected {
+        job: u64,
+        reading: Result<i8>,
     },
     TransposeEditing {
         editing: bool,
@@ -200,6 +208,7 @@ struct Request {
 }
 pub struct Runtime {
     commands: Sender<Request>,
+    transpose_changed: Receiver<()>,
     snapshot: Arc<RwLock<Snapshot>>,
     stopped: Arc<AtomicBool>,
     join: Mutex<Option<JoinHandle<()>>>,
@@ -217,22 +226,27 @@ impl Runtime {
         let (tx, rx) = bounded(64);
         let stopped = Arc::new(AtomicBool::new(false));
         let shared = snapshot.clone();
+        let (wake, transpose_changed) = bounded(1);
         let done = stopped.clone();
         let latency = (std::env::var("LAZYMIDI_LATENCY").as_deref() == Ok("1"))
             .then(|| Arc::new(Metrics::default()));
         let metrics = latency.clone();
         let join = thread::Builder::new()
             .name("lazymidi-engine".into())
-            .spawn(move || run(rx, shared, done, metrics))
+            .spawn(move || run(rx, shared, done, metrics, wake))
             .map_err(|e| e.to_string())?;
         Ok(Self {
             commands: tx,
+            transpose_changed,
             snapshot,
             stopped,
             join: Mutex::new(Some(join)),
             latency,
             settings_path,
         })
+    }
+    pub fn wait_for_transpose(&self, timeout: Duration) {
+        let _ = self.transpose_changed.recv_timeout(timeout);
     }
     pub fn snapshot(&self) -> Snapshot {
         let state = self
@@ -916,6 +930,7 @@ fn run(
     shared: Arc<RwLock<Snapshot>>,
     stopped: Arc<AtomicBool>,
     latency: Option<Arc<Metrics>>,
+    wake: Sender<()>,
 ) {
     let mut state = shared.read().unwrap_or_else(|e| e.into_inner()).clone();
     let (mut engine, mut sequencer, mut analog) = (
@@ -956,6 +971,7 @@ fn run(
     let mut keyboard = OutputHandle::new(None, system_tx.clone(), fault.clone(), latency.clone());
     let mut outputs: HashMap<String, OutputHandle> = HashMap::new();
     let (mut keyboard_request, mut analog_request) = (0u64, 0u64);
+    let mut waiting_for_analog = None;
     let mut live_notes: HashSet<(Source, u8, u8)> = HashSet::new();
     let mut input_barrier = Instant::now();
     let mut qwerty_barrier = input_barrier;
@@ -1021,8 +1037,40 @@ fn run(
     }
     macro_rules! disarm {
         () => {
+            waiting_for_analog = None;
             disarm_keyboard(&mut state, &mut engine, &keyboard, &mut keyboard_request);
         };
+    }
+    macro_rules! start_analog {
+        () => {{
+            analog_request += 1;
+            state.analog_pending = true;
+            let _ = analog_tx.send(AnalogCommand::Enable {
+                request: analog_request,
+                enabled: true,
+                path: state.settings.sdk_path.clone(),
+                device: state.settings.analog_device.clone(),
+                hz: state.settings.polling_hz,
+            });
+        }};
+    }
+    macro_rules! start_keyboard {
+        () => {{
+            qwerty_barrier = Instant::now();
+            keyboard_request += 1;
+            state.qwerty_pending = true;
+            let _ = keyboard.control.send(OutputControl::Enable {
+                enabled: true,
+                request: keyboard_request,
+            });
+        }};
+    }
+    macro_rules! stop_transpose {
+        () => {{
+            state.transpose.cancel_read();
+            state.transpose.armed = false;
+            let _ = keyboard.control.send(OutputControl::CancelPulse);
+        }};
     }
     macro_rules! disable_analog {
         () => {
@@ -1043,6 +1091,7 @@ fn run(
         event_origin = None;
         if fault.swap(false, Ordering::AcqRel) {
             state_dirty = true;
+            stop_transpose!();
             state.dropped += 1;
             state.error=Some("Input/output overload or failure: transport stopped and generated output released. Enable output again after resolving the cause.".into());
             flush!();
@@ -1071,10 +1120,12 @@ fn run(
             .min(Duration::from_millis(10));
         let mut reply = None;
         let mut received_msg = true;
+        let mut transpose_changed = false;
         crossbeam_channel::select_biased! {
             recv(commands)->request=>{
                 let Ok(request)=request else{break;};let mut result=Ok(());let mut shutdown=false;
                 let sheet_update=matches!(request.command,Command::SheetSettings{..});
+                transpose_changed = matches!(request.command, Command::Transpose{..} | Command::Detected{..}) || sheet_update;
                 match request.command {
                     Command::Settings{settings,expected_revision}|Command::SheetSettings{settings,expected_revision}=>{
                         result=settings.validate().and_then(|_|if expected_revision!=state.revision{Err("Preferences changed. Reload your draft before applying.".into())}else{Ok(())});
@@ -1087,7 +1138,8 @@ fn run(
                             let keep_analog=preserve_analog_connection(&state,&settings);
                             let musical_change = !state.settings.musical_eq(&settings);
                             if musical_change {flush!();disarm!();if !keep_analog{disable_analog!();}}
-                            if !sheet_update && (!settings.show_transposer || state.settings.profile().transpose != settings.profile().transpose) { state.transpose.armed=false; let _=keyboard.control.send(OutputControl::CancelPulse); state.transpose.selected=0; }
+                            if !sheet_update && (!settings.show_transposer || state.settings.profile().transpose != settings.profile().transpose || settings.selected_profile!=state.settings.selected_profile) { stop_transpose!(); state.transpose.selected=0; }
+                            if settings.detect_transposition!=state.settings.detect_transposition || settings.transpose_area!=state.settings.transpose_area {stop_transpose!();state.transpose.auto_detect=settings.detect_transposition;state.transpose.error=None;}
                             state.settings=settings;state.revision+=1;state.sdk_found=crate::analog::find_sdk(state.settings.sdk_path.as_deref()).map(|location|location.display_name());
                             if musical_change { let _=device_tx.send(DeviceCommand::Select(state.settings.preferred_midi.clone()));
                             let desired:HashSet<String>=state.settings.profile().routes.iter().filter(|r|r.enabled).filter_map(|r|if let Destination::Midi(id)=&r.destination{Some(id.clone())}else{None}).collect();
@@ -1097,13 +1149,30 @@ fn run(
                         }
                     },
                     Command::Qwerty{enabled}=>{
-                        if enabled && !state.playing && !state.analog_enabled && state.midi_connected.is_none(){result=Err("Connect a MIDI input, enable an analog device, or start sequencer playback before enabling QWERTY output.".into());}
-                        else {flush!();keyboard_request+=1;state.qwerty_enabled=false;state.qwerty_pending=enabled;let _=keyboard.control.send(OutputControl::Enable{enabled,request:keyboard_request});state.error=None;}
+                        if !enabled {disarm!();state.error=None;}
+                        else if !state.qwerty_enabled && !state.qwerty_pending {
+                            state.error=None;
+                            if needs_analog(&state) {
+                                keyboard_request+=1;
+                                state.qwerty_pending=true;
+                                if !state.analog_pending {start_analog!();}
+                                waiting_for_analog=Some(analog_request);
+                            } else if !state.playing && !state.analog_enabled && state.midi_connected.is_none() {
+                                result=Err("Connect a MIDI input or start sequencer playback before enabling QWERTY output.".into());
+                            } else {start_keyboard!();}
+                        }
                     },
                     Command::Analog{enabled}=>{
-                        flush!();if !enabled{disarm!();}analog_request+=1;state.analog_enabled=false;state.analog_pending=enabled;let _=analog_tx.send(AnalogCommand::Enable{request:analog_request,enabled,path:state.settings.sdk_path.clone(),device:state.settings.analog_device.clone(),hz:state.settings.polling_hz});state.error=None;
+                        if !enabled {flush!();disarm!();disable_analog!();}
+                        else if !state.analog_enabled && !state.analog_pending {start_analog!();}
+                        state.error=None;
                     },
-                    Command::TransposeEditing{editing}=>{state.transpose.editing=editing; if editing {let _=keyboard.control.send(OutputControl::CancelPulse);} },
+                    Command::Detected{job,reading}=>{
+                        result=state.transpose.finish_read(job,reading,&state.settings.profile().transpose).map(|pulse|{
+                            if let Some((job,hid,count))=pulse {let _=keyboard.control.send(OutputControl::Pulse{job,hid,count});}
+                        });
+                    },
+                    Command::TransposeEditing{editing}=>{state.transpose.editing=editing; if editing {state.transpose.cancel_read();let _=keyboard.control.send(OutputControl::CancelPulse);} },
                     Command::Transpose{action,value,index}=>{
                         let config=&state.settings.profile().transpose;
                         if !state.settings.show_transposer {result=Err("Enable Transposer in Settings.".into());}
@@ -1111,14 +1180,14 @@ fn run(
                             "sync" => state.transpose.sync(value.unwrap_or(0)),
                             "select" => state.transpose.select(index.unwrap_or(0),config),
                             "arm" => match state.transpose.resume(config) {Ok(Some((job,hid,count)))=>{let _=keyboard.control.send(OutputControl::Pulse{job,hid,count});Ok(())},Ok(None)=>Ok(()),Err(e)=>Err(e)},
-                            "pause" => {state.transpose.armed=false;let _=keyboard.control.send(OutputControl::CancelPulse);Ok(())},
-                            "toggle" => if state.transpose.armed {state.transpose.armed=false;let _=keyboard.control.send(OutputControl::CancelPulse);Ok(())} else {match state.transpose.resume(config) {Ok(Some((job,hid,count)))=>{let _=keyboard.control.send(OutputControl::Pulse{job,hid,count});Ok(())},Ok(None)=>Ok(()),Err(e)=>Err(e)}},
+                            "pause" => {stop_transpose!();Ok(())},
+                            "toggle" => if state.transpose.armed {stop_transpose!();Ok(())} else {match state.transpose.resume(config) {Ok(Some((job,hid,count)))=>{let _=keyboard.control.send(OutputControl::Pulse{job,hid,count});Ok(())},Ok(None)=>Ok(()),Err(e)=>Err(e)}},
                             "next" | "previous" => match state.transpose.step(if action=="next"{1}else{-1},config) {Ok(Some((job,hid,count)))=>{let _=keyboard.control.send(OutputControl::Pulse{job,hid,count});Ok(())},Ok(None)=>Ok(()),Err(e)=>Err(e)},
                             _=>Err("Unknown transpose action.".into()),
                         };if result.is_ok(){state.error=None;}}
                     },
-                    Command::Pause{paused}=>{state.transpose.editing=paused;if paused{let _=keyboard.control.send(OutputControl::CancelPulse);}pause_keyboard(&mut state,&mut engine,&keyboard,&mut qwerty_barrier,paused);},
-                    Command::Panic=>{state.transpose.armed=false;let _=keyboard.control.send(OutputControl::CancelPulse);flush!();disarm!();sequencer.stop();disable_analog!();state.error=None;},
+                    Command::Pause{paused}=>{state.transpose.editing=paused;if paused{state.transpose.cancel_read();let _=keyboard.control.send(OutputControl::CancelPulse);}pause_keyboard(&mut state,&mut engine,&keyboard,&mut qwerty_barrier,paused);},
+                    Command::Panic=>{stop_transpose!();flush!();disarm!();sequencer.stop();disable_analog!();state.error=None;},
                     Command::Refresh=>{let _=device_tx.send(DeviceCommand::Refresh);state.sdk_found=crate::analog::find_sdk(state.settings.sdk_path.as_deref()).map(|location|location.display_name());},
                     Command::Arm{track}=>{if track>3{result=Err("Invalid track.".into());}else{sequencer.commit_group();sequencer.armed=track;}},
                     Command::Cursor{step}=>{if step>15{result=Err("Invalid step.".into());}else{sequencer.commit_group();sequencer.cursor=step;}},
@@ -1135,7 +1204,7 @@ fn run(
                 reply=Some((request.reply,result));
                 if shutdown {
                     engine.flush();keyboard.flush();for out in outputs.values(){out.flush();}
-                    disarm!();disable_analog!();sequencer.stop();
+                    disarm_keyboard(&mut state, &mut engine, &keyboard, &mut keyboard_request);disable_analog!();sequencer.stop();
                     let _=device_tx.send(DeviceCommand::Shutdown);let _=analog_tx.send(AnalogCommand::Shutdown);
                     let _=device_join.join();let _=analog_join.join();keyboard.stop();for out in outputs.values_mut(){out.stop();}
                     state.state_sequence+=1;state.playing=false;state.recording=false;state.active_notes.clear();
@@ -1146,7 +1215,18 @@ fn run(
             },
             recv(system_rx)->message=>if let Ok(message)=message{match message {
                 SystemMessage::Presence(status)=>state.presence=status,
-                SystemMessage::TransposeProgress{job,completed,finished,error}=>state.transpose.progress(job,completed,finished,error),
+                SystemMessage::TransposeProgress{job,completed,finished,error}=>{
+                    transpose_changed = finished;
+                    let status = &mut state.transpose;
+                    if job == status.job {
+                        status.progress(job,completed,finished,error);
+                        if finished && status.armed && !status.auto_detect && !status.editing {
+                            if let Ok(Some((job,hid,count)))=status.step(0,&state.settings.profile().transpose){
+                                let _=keyboard.control.send(OutputControl::Pulse{job,hid,count});
+                            }
+                        }
+                    }
+                },
                 SystemMessage::Devices{inputs,outputs:ports}=>{
                     for (id,output) in &outputs {let was=state.outputs.iter().any(|p|&p.id==id);let present=ports.iter().any(|p|&p.id==id);
                         if was&&!present {output.flush();fault.store(true,Ordering::Release);}
@@ -1154,7 +1234,10 @@ fn run(
                     }
                     state.inputs=inputs;state.outputs=ports;#[cfg(unix)]state.outputs.push(Device{id:"virtual:lazymidi".into(),name:"Create lazymidi virtual output".into()});},
                 SystemMessage::MidiConnection{device,error}=>{if state.midi_connected.is_some(){live_notes.retain(|(s,_,_)|*s!=Source::Midi);dispatch!(engine.flush_source(Source::Midi));disarm!();}state.midi_connected=device;if let Some(e)=error{state.error=Some(e);}},
-                SystemMessage::AnalogStatus{request,devices,selected,version,error,enabled}=>if request==analog_request{live_notes.retain(|(s,_,_)|*s!=Source::Analog);dispatch!(engine.flush_source(Source::Analog));analog.reset();state.analog_devices=devices;state.analog_connected=selected;state.sdk_version=version;state.analog_enabled=enabled;state.analog_pending=false;if let Some(e)=error{state.error=Some(e);if !enabled{disarm!();}}},
+                SystemMessage::AnalogStatus{request,devices,selected,version,error,enabled}=>if request==analog_request{live_notes.retain(|(s,_,_)|*s!=Source::Analog);dispatch!(engine.flush_source(Source::Analog));analog.reset();state.analog_devices=devices;state.analog_connected=selected;state.sdk_version=version;let start_output=waiting_for_analog.take()==Some(request) && state.qwerty_pending;
+                    state.analog_enabled=enabled;state.analog_pending=false;
+                    if let Some(e)=error{state.error=Some(e);if !enabled {disarm!();}}
+                    if enabled && start_output{start_keyboard!();}},
                 SystemMessage::KeyboardReady{request,enabled,result}=>if request==keyboard_request{state.qwerty_pending=false;match result{Ok(())=>state.qwerty_enabled=enabled&&(state.midi_connected.is_some()||state.analog_enabled||sequencer.playing),Err(error)=>{state.qwerty_enabled=false;state.error=Some(error);}}},
                 SystemMessage::OutputError{destination,error}=>{state.error=Some(format!("{destination}: {error}"));if destination=="qwerty"{disarm!();}},
                 SystemMessage::Warning(warning)=>state.warning=Some(warning),
@@ -1173,7 +1256,7 @@ fn run(
         if received_msg {
             state_dirty = true;
         }
-        if Instant::now() >= next_snapshot || reply.is_some() {
+        if transpose_changed || Instant::now() >= next_snapshot || reply.is_some() {
             if state.project != sequencer.project {
                 state.revision += 1;
                 state.project = sequencer.project.clone();
@@ -1206,6 +1289,10 @@ fn run(
                 }
                 state.state_sequence += 1;
                 *shared.write().unwrap_or_else(|e| e.into_inner()) = state.clone();
+                if transpose_changed {
+                    // Coalesce wakeups, never the step commands that produced this snapshot.
+                    let _ = wake.try_send(());
+                }
                 state_dirty = false;
             }
             next_snapshot = Instant::now() + Duration::from_millis(34);
@@ -1218,6 +1305,14 @@ fn run(
     // Give normal IPC cleanup time without letting an unresponsive Discord block exit.
     let _ = presence_finished.recv_timeout(Duration::from_millis(300));
     stopped.store(true, Ordering::Release);
+}
+
+fn needs_analog(state: &Snapshot) -> bool {
+    let midi_ready = state.settings.both_inputs && state.midi_connected.is_some();
+    state.settings.input_mode == crate::config::InputMode::Analog
+        && !state.analog_enabled
+        && !state.playing
+        && !midi_ready
 }
 
 fn preserve_analog_connection(state: &Snapshot, settings: &Settings) -> bool {
@@ -1263,6 +1358,21 @@ fn disarm_keyboard(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn implicit_analog_respects_other_sources() {
+        let mut state = Snapshot::new(crate::config::Settings::default(), None);
+        assert!(needs_analog(&state));
+        state.midi_connected = Some("controller".into());
+        assert!(needs_analog(&state));
+        state.settings.both_inputs = true;
+        assert!(!needs_analog(&state));
+        state.settings.both_inputs = false;
+        state.playing = true;
+        assert!(!needs_analog(&state));
+        state.playing = false;
+        state.settings.input_mode = crate::config::InputMode::Midi;
+        assert!(!needs_analog(&state));
+    }
     #[test]
     #[ignore = "Mock output timing measurement; run explicitly with --nocapture"]
     fn transpose_dispatch_latency() {

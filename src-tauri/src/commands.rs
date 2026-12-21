@@ -14,6 +14,7 @@ pub struct App {
     pub smoke_manual: bool,
     pub smoke_overlays: bool,
     pub smoke_converter: bool,
+    pub scroll_keys: Mutex<[Option<String>; 2]>,
     pub sheet: Mutex<serde_json::Value>,
     pub sheet_generation: std::sync::atomic::AtomicU64,
     pub visualizer: Mutex<serde_json::Value>,
@@ -138,6 +139,11 @@ fn apply_command(app: &App, command: Command) -> Result<Snapshot, String> {
         for profile in &settings.profiles {
             crate::shortcuts::validate(profile)?;
         }
+        if let Some(keys) = settings.page_scroll.as_ref().filter(|keys| keys.enabled) {
+            let scroll =
+                [&keys.next, &keys.previous].map(|key| (!key.is_empty()).then(|| key.clone()));
+            crate::shortcuts::validate_keys(settings.profile(), &scroll)?;
+        }
         let previous = app.runtime.snapshot();
         if *expected_revision != previous.revision {
             return Err("Preferences changed. Reload your draft before applying.".into());
@@ -145,7 +151,13 @@ fn apply_command(app: &App, command: Command) -> Result<Snapshot, String> {
         // Disk failure must not apply a half-saved configuration in memory.
         config::atomic_save(&app.runtime.settings_path, settings)?;
         return match app.runtime.command(command) {
-            Ok(snapshot) => Ok(snapshot),
+            Ok(snapshot) => {
+                if previous.settings.profile() != snapshot.settings.profile() {
+                    crate::shortcuts::MONITOR_REVISION
+                        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+                Ok(snapshot)
+            }
             Err(error) => {
                 config::atomic_save(&app.runtime.settings_path, &previous.settings)
                     .map_err(|save| format!("{error}; rollback save failed: {save}"))?;
@@ -161,7 +173,10 @@ pub fn pick_up_sheet(
     snapshot: &mut Snapshot,
     last_sheet: &mut u64,
 ) -> Result<(), String> {
-    if snapshot.transpose.busy || snapshot.transpose.editing || !snapshot.settings.show_transposer {
+    if (snapshot.transpose.busy && !snapshot.transpose.detecting)
+        || snapshot.transpose.editing
+        || !snapshot.settings.show_transposer
+    {
         return Ok(());
     }
     let Ok(sheet) = app.sheet.try_lock() else {
@@ -178,7 +193,13 @@ pub fn pick_up_sheet(
         return Ok(());
     };
     let sequence = lazymidi_core::qwerty_sheet::transpose_sequence(text)?;
-    if sequence.is_empty() || sequence == snapshot.settings.profile().transpose.sequence {
+    if sequence.is_empty() {
+        return Ok(());
+    }
+    if sequence == snapshot.settings.profile().transpose.sequence
+        && snapshot.transpose.selected == 0
+        && !(snapshot.transpose.armed && snapshot.settings.detect_transposition)
+    {
         return Ok(());
     }
     let mut settings = snapshot.settings.clone();

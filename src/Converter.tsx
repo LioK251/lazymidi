@@ -48,7 +48,7 @@ export default function Converter({active,showPiano=true,onError}:{active:boolea
   const sheet=previewSheet?.text??"",sheetId=previewSheet?.sheets_filename??"";
   const lineMap=previewSheet?.source?.line_chord_map;
   const [sheetColors,setSheetColors]=useState(true);const [sheetZoom,setSheetZoom]=useState(1);
-  const [source,setSource]=useState("file");
+  const [source,setSource]=useState("link");
   const [points,setPoints]=useState("[]");const [transpose,setTranspose]=useState(0);
   const [pointChord,setPointChord]=useState(0);
   const [busy,setBusy]=useState(false);const [message,setMessage]=useNotice();
@@ -200,7 +200,7 @@ export default function Converter({active,showPiano=true,onError}:{active:boolea
     {loadError&&<div className="notice error" role="alert"><strong>Could not start the converter.</strong><p>{loadError}</p><button disabled={busy} onClick={()=>setRetry(n=>n+1)}>Retry startup</button></div>}
     {api.desktop&&!ready&&!loadError&&<p className="help" role="status">Opening MIDI library…</p>}
       {section==="Convert"&&<div className="split converter-workflow"><section className="primary-panel"><h2>Convert piano audio</h2>
-        <div className="segmented converter-source" role="group" aria-label="Conversion source"><button aria-pressed={source==="file"} onClick={()=>setSource("file")}>Local file</button><button aria-pressed={source==="link"} onClick={()=>setSource("link")}>Media link</button></div>
+        <div className="segmented converter-source" role="group" aria-label="Conversion source"><button aria-pressed={source==="link"} onClick={()=>setSource("link")}>Media link</button><button aria-pressed={source==="file"} onClick={()=>setSource("file")}>Local file</button></div>
         {source==="file"?<div className="converter-drop">
           {runtime&&!hasAudio?<><button className="primary" disabled={toolsDisabled||!setupDevice} onClick={()=>setupDevice&&void install(setupDevice)}>Set up audio conversion</button>
             <p className="help">{setupDevice?"Download once to turn piano recordings into MIDI on this computer.":"Audio conversion is unavailable on this platform."}</p></>:

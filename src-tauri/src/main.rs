@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod commands;
 mod converter;
+mod detection;
 mod overlays;
 mod shortcuts;
 mod updates;
@@ -57,6 +58,7 @@ fn main() {
             smoke_manual,
             smoke_overlays,
             smoke_converter,
+            scroll_keys: Default::default(),
             sheet: std::sync::Mutex::new(serde_json::json!({"text":""})),
             sheet_generation: std::sync::atomic::AtomicU64::new(0),
             visualizer: std::sync::Mutex::new(serde_json::json!({"revision":0})),
@@ -64,6 +66,8 @@ fn main() {
             converter_cancel,
         })
         .invoke_handler(tauri::generate_handler![
+            detection::transpose_preview,
+            shortcuts::sheet_shortcuts,
             commands::get_state,
             commands::native_smoke_ready,
             commands::app_command,
@@ -100,9 +104,13 @@ fn main() {
                 let mut geometry_saved = std::time::Instant::now();
                 let mut last_emitted_sequence: Option<u64> = None;
                 let mut last_sheet = 0;
+                let mut last_read = 0;
+                let mut monitor_was_visible = false;
                 loop {
-                    std::thread::sleep(std::time::Duration::from_millis(34));
                     let state = handle.state::<commands::App>();
+                    state
+                        .runtime
+                        .wait_for_transpose(std::time::Duration::from_millis(34));
                     if state.runtime.is_stopped() {
                         break;
                     }
@@ -124,10 +132,44 @@ fn main() {
                             let _ = handle.emit("module-error", error);
                         }
                     }
+                    let opened = monitor_visible
+                        && (overlays::START_MONITOR
+                            .swap(false, std::sync::atomic::Ordering::AcqRel)
+                            || !monitor_was_visible);
+                    monitor_was_visible = monitor_visible;
+                    let bindings = &snapshot.settings.profile().transpose;
+                    if opened
+                        && snapshot.settings.show_transposer
+                        && !snapshot.transpose.armed
+                        && !snapshot.transpose.busy
+                        && !snapshot.transpose.editing
+                        && bindings.up.is_some()
+                        && bindings.down.is_some()
+                    {
+                        if let Ok(armed) =
+                            state
+                                .runtime
+                                .command(lazymidi_core::runtime::Command::Transpose {
+                                    action: "arm".into(),
+                                    value: None,
+                                    index: None,
+                                })
+                        {
+                            snapshot = armed;
+                        }
+                    }
+                    if monitor_visible
+                        && snapshot.transpose.detecting
+                        && snapshot.transpose.job != last_read
+                    {
+                        last_read = snapshot.transpose.job;
+                        detection::start(handle.clone(), &snapshot);
+                    }
                     // macOS does not emit a resize event when a window is minimized.
                     if snapshot.transpose.armed
                         && !monitor_visible
-                        && handle.get_webview_window("monitor").is_some()
+                        && (snapshot.transpose.detecting
+                            || handle.get_webview_window("monitor").is_some())
                     {
                         match state
                             .runtime
@@ -171,6 +213,11 @@ fn main() {
                     }
                     let desired = (
                         snapshot.settings.show_transposer,
+                        state
+                            .scroll_keys
+                            .lock()
+                            .is_ok_and(|keys| keys.iter().any(Option::is_some))
+                            && shortcuts::sheet_visible(&handle),
                         snapshot.transpose.editing,
                         monitor_visible,
                         crate::shortcuts::MONITOR_REVISION

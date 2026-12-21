@@ -79,6 +79,12 @@ fn enabled_by_default() -> bool {
     true
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct PageScroll {
+    pub enabled: bool,
+    pub next: String,
+    pub previous: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Settings {
     pub version: u32,
     pub selected_profile: String,
@@ -98,9 +104,15 @@ pub struct Settings {
     #[serde(default = "enabled_by_default")]
     pub show_transposer: bool,
     #[serde(default)]
+    pub detect_transposition: bool,
+    #[serde(default)]
+    pub transpose_area: Option<[f64; 4]>,
+    #[serde(default)]
     pub show_converter: bool,
     #[serde(default = "enabled_by_default")]
     pub show_piano_button: bool,
+    #[serde(default)]
+    pub page_scroll: Option<PageScroll>,
 }
 impl Default for Profile {
     fn default() -> Self {
@@ -163,8 +175,11 @@ impl Default for Settings {
             discord_presence: true,
             discord_get_button: true,
             show_transposer: true,
+            detect_transposition: false,
+            transpose_area: None,
             show_converter: false,
             show_piano_button: true,
+            page_scroll: None,
         }
     }
 }
@@ -254,8 +269,11 @@ impl Settings {
             settings.discord_presence = false;
             settings.discord_get_button = false;
             settings.show_transposer = false;
+            settings.detect_transposition = false;
+            settings.transpose_area = None;
             settings.show_converter = false;
             settings.show_piano_button = false;
+            settings.page_scroll = None;
             for profile in &mut settings.profiles {
                 profile.transpose = crate::transpose::Config::default();
             }
@@ -280,6 +298,19 @@ impl Settings {
             || ![100, 250, 500, 1000].contains(&self.polling_hz)
         {
             return Err("Invalid profile count or polling frequency.".into());
+        }
+        if let Some(keys) = &self.page_scroll {
+            if keys.next.len() > 100
+                || keys.previous.len() > 100
+                || (!keys.next.is_empty() && keys.next == keys.previous)
+            {
+                return Err("Use different shortcuts for Next Page and Previous Page.".into());
+            }
+        }
+        if let Some([x, y, w, h]) = self.transpose_area {
+            if !(x >= 0. && y >= 0. && w > 0. && h > 0. && x + w <= 1.000001 && y + h <= 1.000001) {
+                return Err("Select an area inside the game window.".into());
+            }
         }
         if self.sdk_path.as_ref().is_some_and(|p| !p.is_absolute()) {
             return Err("SDK library path must be absolute.".into());
@@ -405,8 +436,11 @@ mod tests {
             "discord_presence",
             "discord_get_button",
             "show_transposer",
+            "detect_transposition",
+            "transpose_area",
             "show_converter",
             "show_piano_button",
+            "page_scroll",
         ] {
             legacy.as_object_mut().unwrap().remove(key);
         }
@@ -419,7 +453,14 @@ mod tests {
         edited.discord_presence = false;
         edited.show_converter = true;
         edited.show_piano_button = false;
+        edited.page_scroll = Some(PageScroll {
+            enabled: true,
+            next: "PageDown".into(),
+            previous: "PageUp".into(),
+        });
         edited.show_transposer = false;
+        edited.detect_transposition = true;
+        edited.transpose_area = Some([0.3, 0.2, 0.4, 0.5]);
         edited.profiles[1].transpose.sequence = vec![-2, 3, 0];
         assert!(original.musical_eq(&edited));
         let saved: Settings =

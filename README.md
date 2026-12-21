@@ -24,19 +24,21 @@ Windows builds are unsigned, and macOS builds use ad-hoc signing. The macOS pack
 | Goal | Where to start |
 | --- | --- |
 | **Play virtual piano** | Choose **MIDI Controller** or **Analog Keyboard** in **Play**. Select the **Visual Pianos · 88 keys** profile and enable **MIDI → QWERTY**. |
-| **Convert audio to MIDI** | Enable **Converter tab** in **Settings → Modules** and choose **Apply settings**. For local audio or video, choose **Convert → Local file → Set up audio conversion** once. For YouTube, TikTok or Discord attachments, choose **Convert → Media link → Set up media links**. You can run setup before pasting a link. |
+| **Convert audio to MIDI** | Enable **Convert Tab** in **Settings → Modules** and choose **Apply Settings**. For local audio or video, choose **Convert → Local file → Set up audio conversion** once. For YouTube, TikTok or Discord attachments, choose **Convert → Media link → Set up media links**. You can run setup before pasting a link. |
 | **Read or export a sheet** | Open **Library → Import MIDI**, or choose an existing song. **Sheet** opens game keys with PNG export. The floating viewer’s **Piano** view adds staff notation with playback, MusicXML export and printing to PDF. These features work as soon as Converter is enabled. |
 | **Make a piano-roll video** | Open a Library preview, adjust **Appearance**, and choose **Render video** to export a WebM at the song’s original tempo. Add an `.sf2` piano from the **SoundFont** dropdown. |
 | **Queue conversions from Chromium** | Load the unpacked extension and keep Converter running. Send YouTube, TikTok or Discord media and follow each job in the popup. Downloadable MuseScore MIDI imports work as soon as Converter is enabled. [Extension setup](extension/README.md) |
 
-The optional **Transposer** sends a transpose sequence to the game. Assign the game’s Up/Down keys and open the floating monitor to use it. Start the game at transpose 0 so the monitor can track each change. [Transposer setup](docs/optional-modules.md)
+The optional **Transposer** sends a transpose sequence to the game. Assign the game’s Up/Down keys and open the floating monitor to use it. The monitor starts automatically when both keys are assigned. Start at 0 or enable in-game detection to verify each change. [Transposer setup](docs/optional-modules.md)
 
-Use **Settings → Modules** to manage Converter and Piano actions. Discord presence and its GitHub button have separate switches in Settings. [Module setup](docs/optional-modules.md)
+To turn pages while playing, go to **Settings → Modules → Convert Tab → Page Scroll Shortcuts**. Record **Next Page** and optionally **Previous Page**, then choose **Apply Settings**.
+
+Use **Settings → Modules** to manage Convert and Piano actions. Discord presence and its GitHub button have separate switches in Settings. [Module setup](docs/optional-modules.md)
 
 ## Play Visual Pianos
 
 1. Open **Play** and keep the **Visual Pianos · 88 keys** profile selected.
-2. For a MIDI keyboard, choose **MIDI Controller** and select a device if several are present. For Wooting, choose **Analog Keyboard** and enable analog input. On Windows and Linux, install the [Wooting Analog SDK 0.9.1](https://github.com/WootingKb/wooting-analog-sdk/blob/v0.9.1/docs/INSTALL.md) first. On macOS, leave the SDK library path blank to use the SDK included in the DMG.
+2. For a MIDI keyboard, choose **MIDI Controller** and select a device if several are present. For Wooting, choose **Analog Keyboard**. Turning on **MIDI → QWERTY** starts analog input automatically when no other active source is supplying output. Turning it off leaves analog input running for recording and MIDI routes. On Windows and Linux, install the [Wooting Analog SDK 0.9.1](https://github.com/WootingKb/wooting-analog-sdk/blob/v0.9.1/docs/INSTALL.md) first. On macOS, leave the SDK library path blank to use the SDK included in the DMG.
 3. Enable **MIDI → QWERTY**, then focus [Visual Pianos on Roblox](https://www.roblox.com/games/5593470048/Visual-Pianos). Enable the game's corresponding 88-key and velocity controls if its current UI requires them.
 4. Use **Panic** to stop transport and release owned keys, notes, and pedals. Output starts off at launch and after input disconnection; reconnecting never arms it.
 
@@ -48,7 +50,7 @@ The supplied analog preset remains unchanged: HID → MIDI note, zero-based chan
 
 When analog input is enabled, **Play** shows Shift amount, Note trigger threshold and Velocity scale. Edit them as a draft, then **Apply analog settings**. The existing SDK connection stays active if its device/path/polling/input mode have not changed; generated output releases and requires re-enabling. Threshold is normalized depth (0–less than 1), velocity scale multiplies the depth-over-time estimate, and Shift amount is semitone transposition while Left Shift is held.
 
-Enable analog input to detect Wooting hardware through the SDK. Its MIDI conversion model feeds the mapper used by physical MIDI controllers. The Visual Pianos profile enables Alt-key velocity output by default.
+You can also enable analog input separately to detect Wooting hardware through the SDK. Its MIDI conversion model feeds the mapper used by physical MIDI controllers. The Visual Pianos profile enables Alt-key velocity output by default.
 
 ## Edit mappings
 

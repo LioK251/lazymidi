@@ -75,6 +75,11 @@ pub struct Status {
     pub selected: usize,
     pub armed: bool,
     pub busy: bool,
+    pub detecting: bool,
+    #[serde(skip)]
+    pub auto_detect: bool,
+    #[serde(skip)]
+    pub checks: u8,
     pub target: Option<i8>,
     pub completed: u8,
     pub total: u8,
@@ -94,6 +99,9 @@ impl Default for Status {
             selected: 0,
             armed: false,
             busy: false,
+            detecting: false,
+            auto_detect: false,
+            checks: 0,
             target: None,
             completed: 0,
             total: 0,
@@ -119,8 +127,7 @@ impl Status {
         if enabled && (config.up.is_none() || config.down.is_none()) {
             return Err("Assign the game’s Up/Down keys in Transposer.".into());
         }
-        if enabled {
-            // shortcut: assume zero without game telemetry; replace if a game-value API becomes available.
+        if enabled && !self.auto_detect {
             self.current.get_or_insert(0);
         }
         self.armed = enabled;
@@ -135,27 +142,100 @@ impl Status {
         self.step(0, config)
     }
     pub fn select(&mut self, index: usize, config: &Config) -> Result<()> {
-        if index >= config.sequence.len() {
+        if self.busy || index >= config.sequence.len() {
             return Err("Invalid sequence position.".into());
         }
         self.selected = index;
         Ok(())
     }
     pub(crate) fn load_sheet(&mut self, config: &Config) -> Result<Option<(u64, u16, u8)>> {
-        if self.busy || self.editing {
+        if self.editing || (self.busy && !self.detecting) {
             return Err("Wait for the current transpose to finish.".into());
+        }
+        // A new sheet supersedes a pending read, including post-key verification.
+        if self.detecting {
+            self.detecting = false;
+            self.busy = false;
+            self.target = None;
         }
         self.select(0, config)?;
         self.step(0, config)
     }
     pub fn step(&mut self, delta: i8, config: &Config) -> Result<Option<(u64, u16, u8)>> {
-        if !self.armed || self.editing || self.busy {
+        if !self.armed || self.editing {
             return Ok(None);
         }
         let next = (self.selected as isize + delta as isize)
             .rem_euclid(config.sequence.len() as isize) as usize;
         self.selected = next;
         let target = config.sequence[next];
+        if self.busy {
+            // Keep counting taps. The in-flight read or key release services the latest step.
+            self.target = Some(target);
+            return Ok(None);
+        }
+        if self.auto_detect {
+            self.checks = 0;
+            self.job += 1;
+            self.busy = true;
+            self.detecting = true;
+            self.target = Some(target);
+            self.current = None;
+            self.error = None;
+            return Ok(None);
+        }
+        self.move_to(target, config)
+    }
+    pub fn cancel_read(&mut self) {
+        if self.detecting {
+            self.detecting = false;
+            self.armed = false;
+            self.busy = false;
+            self.target = None;
+        }
+    }
+    pub(crate) fn finish_read(
+        &mut self,
+        job: u64,
+        reading: Result<i8>,
+        config: &Config,
+    ) -> Result<Option<(u64, u16, u8)>> {
+        if !self.detecting || job != self.job || !self.armed || self.editing {
+            return Ok(None);
+        }
+        self.detecting = false;
+        self.busy = false;
+        self.target = None;
+        match reading {
+            Ok(value) if (-50..=50).contains(&value) => {
+                self.current = Some(value);
+                let target = config.sequence[self.selected];
+                if self.checks > 0 && value == self.expected() {
+                    // A later tap may already have selected a different target.
+                    self.checks = 0;
+                }
+                if self.checks > 0 && value != target {
+                    let moved = (value - self.start) * self.direction;
+                    // Stop on a game limit, a manual change, or a stalled game.
+                    if self.checks >= 16
+                        || moved < 0
+                        || moved > self.total as i8
+                        || (moved == 0 && self.checks > 1)
+                    {
+                        self.armed = false;
+                        return Ok(None);
+                    }
+                }
+                self.move_to(target, config)
+            }
+            _ => {
+                self.armed = false;
+                self.error = None;
+                Ok(None)
+            }
+        }
+    }
+    fn move_to(&mut self, target: i8, config: &Config) -> Result<Option<(u64, u16, u8)>> {
         let current = self.current.ok_or("Confirm the current game value.")?;
         let difference = target - current;
         if difference == 0 {
@@ -180,11 +260,22 @@ impl Status {
             self.total,
         )))
     }
+    pub fn expected(&self) -> i8 {
+        self.start + self.direction * self.total as i8
+    }
     pub fn progress(&mut self, job: u64, completed: u8, finished: bool, error: Option<String>) {
         if job != self.job {
             return;
         }
         self.completed = completed.min(self.total);
+        if self.auto_detect && self.armed && !self.editing && finished && error.is_none() {
+            // OS delivery is not confirmation that the game processed the keys.
+            self.checks += 1;
+            self.job += 1;
+            self.detecting = true;
+            self.current = None;
+            return;
+        }
         self.current = Some(self.start + self.direction * self.completed as i8);
         if finished {
             self.busy = false;
@@ -262,6 +353,144 @@ mod tests {
         s.editing = true;
         assert!(s.resume(&c).is_err());
     }
+    #[test]
+    fn detect_before_output_and_ignore_cancelled_or_unreadable_results() {
+        let c = Config {
+            sequence: vec![2, -3],
+            up: Some(82),
+            down: Some(81),
+            ..Config::default()
+        };
+        let mut s = Status {
+            auto_detect: true,
+            ..Status::default()
+        };
+        assert_eq!(s.resume(&c).unwrap(), None);
+        assert!(s.detecting && s.busy);
+        assert_eq!(s.finish_read(s.job, Ok(-4), &c).unwrap(), Some((2, 82, 6)));
+        s.progress(2, 6, true, None);
+        assert!(s.detecting && s.busy);
+        assert_eq!(s.finish_read(s.job, Ok(2), &c).unwrap(), None);
+        assert_eq!(s.step(1, &c).unwrap(), None);
+        let stale = s.job;
+        s.cancel_read();
+        s.resume(&c).unwrap();
+        assert_eq!(s.finish_read(stale, Ok(-4), &c).unwrap(), None);
+        assert!(s.detecting);
+        assert_eq!(
+            s.finish_read(s.job, Err("Hidden".into()), &c).unwrap(),
+            None
+        );
+        assert!(!s.armed && !s.busy && s.current.is_none());
+        assert_eq!(s.selected, 1);
+        assert!(s.error.is_none());
+    }
+    #[test]
+    fn rapid_taps_during_capture_delivery_and_verification_use_the_latest_step() {
+        let cfg = Config {
+            sequence: vec![9, 3, -9, 6, -4],
+            up: Some(82),
+            down: Some(81),
+            ..Config::default()
+        };
+        let mut s = Status {
+            auto_detect: true,
+            ..Status::default()
+        };
+        s.resume(&cfg).unwrap();
+        let first = s.job;
+        for _ in 0..2 {
+            assert_eq!(s.step(1, &cfg).unwrap(), None);
+        }
+        assert_eq!((s.job, s.selected, s.target), (first, 2, Some(-9)));
+        let (job, key, count) = s.finish_read(first, Ok(9), &cfg).unwrap().unwrap();
+        assert_eq!((key, count), (81, 18));
+        s.step(1, &cfg).unwrap();
+        s.progress(job, count, true, None);
+        assert_eq!(s.expected(), -9);
+        assert_eq!(s.target, Some(6));
+        s.step(1, &cfg).unwrap();
+        let (job, key, count) = s.finish_read(s.job, Ok(-9), &cfg).unwrap().unwrap();
+        assert_eq!((key, count), (82, 5));
+        s.progress(job, count, true, None);
+        s.step(-1, &cfg).unwrap();
+        let (job, key, count) = s.finish_read(s.job, Ok(-5), &cfg).unwrap().unwrap();
+        assert_eq!((key, count), (82, 11));
+        s.progress(job, count, true, None);
+        assert!(s.finish_read(s.job, Ok(6), &cfg).unwrap().is_none());
+        assert_eq!((s.selected, s.current, s.busy), (3, Some(6), false));
+    }
+
+    #[test]
+    fn verifies_every_start_and_target_and_corrects_dropped_presses() {
+        for start in -50i8..=50 {
+            for target in -50i8..=50 {
+                let c = Config {
+                    sequence: vec![target],
+                    up: Some(82),
+                    down: Some(81),
+                    ..Config::default()
+                };
+                let mut s = Status {
+                    auto_detect: true,
+                    ..Status::default()
+                };
+                s.resume(&c).unwrap();
+                let mut game = start;
+                while let Some((job, key, count)) = s.finish_read(s.job, Ok(game), &c).unwrap() {
+                    assert_eq!(count, game.abs_diff(target));
+                    let accepted = if s.checks == 0 {
+                        count.saturating_sub(1)
+                    } else {
+                        count
+                    };
+                    game += if key == 82 {
+                        accepted as i8
+                    } else {
+                        -(accepted as i8)
+                    };
+                    s.progress(job, count, true, None);
+                    assert!(s.busy && s.detecting);
+                }
+                assert_eq!(game, target);
+                assert_eq!(s.current, Some(target));
+                assert!(s.armed && !s.busy);
+            }
+        }
+    }
+
+    #[test]
+    fn nine_to_minus_three_sends_twelve_then_corrects_only_dropped_keys() {
+        let mut c = Config {
+            sequence: vec![-3],
+            up: Some(82),
+            down: Some(81),
+            ..Config::default()
+        };
+        let mut s = Status {
+            auto_detect: true,
+            ..Status::default()
+        };
+        s.resume(&c).unwrap();
+        let (job, key, count) = s.finish_read(s.job, Ok(9), &c).unwrap().unwrap();
+        assert_eq!((key, count), (81, 12));
+        s.progress(job, count, true, None);
+        let (job, key, count) = s.finish_read(s.job, Ok(1), &c).unwrap().unwrap();
+        assert_eq!((key, count), (81, 4));
+        s.progress(job, count, true, None);
+        assert!(s.finish_read(s.job, Ok(-3), &c).unwrap().is_none());
+        assert_eq!(s.current, Some(-3));
+        c.sequence = vec![30];
+        s.load_sheet(&c).unwrap();
+        for _ in 0..2 {
+            let (job, _, count) = s.finish_read(s.job, Ok(24), &c).unwrap().unwrap();
+            s.progress(job, count, true, None);
+        }
+        assert_eq!(s.finish_read(s.job, Ok(24), &c).unwrap(), None);
+        assert!(!s.busy && !s.armed);
+        assert_eq!(s.current, Some(24));
+    }
+
     #[test]
     fn wrapping_delta_and_partial_completion() {
         let c = Config {

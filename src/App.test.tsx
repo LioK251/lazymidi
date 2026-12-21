@@ -20,7 +20,7 @@ beforeEach(() => {
 });
 afterEach(async () => { cleanup(); await act(async () => {}); vi.restoreAllMocks(); });
 describe("lazymidi interface", () => {
-  it("restores a hidden Transposer tab and records readable bindings without turning player switches off",async()=>{
+  it("restores a hidden Transposer Tab and records readable bindings without turning player switches off",async()=>{
     const initial={...api.initialState(),analog_enabled:true,qwerty_enabled:true};initial.settings.show_transposer=false;
     vi.spyOn(api,"getState").mockResolvedValue(initial);
     vi.spyOn(api,"command").mockImplementation(async request=>{
@@ -30,8 +30,13 @@ describe("lazymidi interface", () => {
     await act(async()=>{render(<App/>);});
     expect(screen.queryByRole("tab",{name:"Transposer"})).toBeNull();
     fireEvent.click(screen.getByRole("tab",{name:"Settings"}));
-    fireEvent.click(screen.getByRole("switch",{name:"Transposer tab"}));
-    await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Apply settings"}));});
+    expect(screen.queryByRole("switch",{name:"Detect In-Game Transposition"})).toBeNull();
+    fireEvent.click(screen.getByRole("switch",{name:"Transposer Tab"}));
+    const detect=screen.getByRole<HTMLInputElement>("switch",{name:"Detect In-Game Transposition"});
+    expect(detect.checked).toBe(false);
+    fireEvent.click(detect);
+    expect(screen.getByRole("button",{name:"Select Display Area"})).toBeTruthy();
+    await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Apply Settings"}));});
     expect(screen.getByRole("tab",{name:"Settings",selected:true})).toBeTruthy();
     expect(screen.queryByRole("button",{name:"Open Transposer"})).toBeNull();
     fireEvent.click(screen.getByRole("tab",{name:"Transposer"}));
@@ -48,6 +53,34 @@ describe("lazymidi interface", () => {
     expect((screen.getByRole("switch",{name:"Enable analog input"}) as HTMLInputElement).checked).toBe(true);
     expect((screen.getByRole("switch",{name:"MIDI → QWERTY"}) as HTMLInputElement).checked).toBe(true);
   });
+  it("records page scroll keys as a settings draft and keeps them when disabled",async()=>{
+    const state=api.initialState();
+    vi.spyOn(api,"getState").mockResolvedValue(state);
+    vi.spyOn(api,"command").mockImplementation(async request=>{
+      if(request.type==="settings")state.settings=request.settings as api.Settings;
+      return api.clone(state);
+    });
+    await act(async()=>{render(<App/>);});
+    fireEvent.click(screen.getByRole("tab",{name:"Settings"}));
+    const toggle=screen.getByRole<HTMLInputElement>("switch",{name:"Page Scroll Shortcuts"});
+    expect(toggle.checked).toBe(false);
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByText("Discard Draft"));
+    expect(toggle.checked).toBe(false);
+    fireEvent.click(toggle);
+    for(const [label,code] of [["Next Page","PageDown"],["Previous Page","PageUp"]]){
+      const button=screen.getByRole("button",{name:"Record "+label});
+      await act(async()=>{fireEvent.click(button);});
+      await act(async()=>{fireEvent.keyDown(button,{code});});
+    }
+    expect(state.settings.page_scroll).toBeNull();
+    const apply=()=>act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Apply Settings"}));});
+    await apply();
+    expect(state.settings.page_scroll).toEqual({enabled:true,next:"PageDown",previous:"PageUp"});
+    fireEvent.click(toggle);
+    await apply();
+    expect(state.settings.page_scroll).toEqual({enabled:false,next:"PageDown",previous:"PageUp"});
+  });
   it("defaults optional tabs correctly and keeps player switches on when applying module preferences", async () => {
     const initial={...api.initialState(),analog_enabled:true,qwerty_enabled:true};
     vi.spyOn(api,"getState").mockResolvedValue(initial);
@@ -61,13 +94,13 @@ describe("lazymidi interface", () => {
     expect(screen.queryByRole("tab",{name:"Sequencer"})).toBeNull();
     fireEvent.click(screen.getByRole("tab",{name:"Settings"}));
     expect((screen.getByRole("switch",{name:"Discord Rich Presence"}) as HTMLInputElement).checked).toBe(true);
-    expect((screen.getByRole("switch",{name:"Show Piano button"}) as HTMLInputElement).checked).toBe(true);
-    expect((screen.getByRole("switch",{name:"Show Piano button"}) as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByRole("switch",{name:"Show Piano Button"}) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByRole("switch",{name:"Show Piano Button"}) as HTMLInputElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole("switch",{name:"Discord Rich Presence"}));
-    expect((screen.getByRole("switch",{name:"Show Get button"}) as HTMLInputElement).disabled).toBe(true);
-    fireEvent.click(screen.getByRole("switch",{name:"Converter tab"}));
-    fireEvent.click(screen.getByRole("switch",{name:"Show Piano button"}));
-    await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Apply settings"}));});
+    expect((screen.getByRole("switch",{name:"Show Get Button"}) as HTMLInputElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("switch",{name:"Convert Tab"}));
+    fireEvent.click(screen.getByRole("switch",{name:"Show Piano Button"}));
+    await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Apply Settings"}));});
     expect(initial.settings.show_piano_button).toBe(false);
     expect(screen.getByRole("tab",{name:"Convert"})).toBeTruthy();
     fireEvent.click(screen.getByRole("tab",{name:"Play"}));
@@ -97,8 +130,8 @@ describe("lazymidi interface", () => {
     });
     await act(async () => { render(<App />); });
     fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
-    fireEvent.change(screen.getByLabelText("Analog polling"), { target: { value: "1000" } });
-    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Apply settings" })); });
+    fireEvent.change(screen.getByLabelText("Analog Polling"), { target: { value: "1000" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Apply Settings" })); });
     const settings = command.mock.calls.find(([request]) => request.type === "settings")![0].settings as api.Settings;
     expect(settings.polling_hz).toBe(1000);
     expect(settings.profiles).toEqual(api.initialState().settings.profiles);

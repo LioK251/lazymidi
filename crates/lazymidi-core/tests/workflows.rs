@@ -266,6 +266,15 @@ fn startup_without_sdk_and_stale_edits_are_recoverable() {
     let initial = runtime.snapshot();
     assert!(!initial.analog_enabled);
     assert!(!initial.qwerty_enabled);
+    let pending = runtime.command(Command::Qwerty { enabled: true }).unwrap();
+    assert!(pending.analog_pending && pending.qwerty_pending && !pending.qwerty_enabled);
+    let limit = Instant::now() + Duration::from_secs(2);
+    while runtime.snapshot().qwerty_pending && Instant::now() < limit {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let failed = runtime.snapshot();
+    assert!(!failed.qwerty_enabled && !failed.analog_enabled && !failed.qwerty_pending);
+    assert!(failed.error.is_some());
     runtime.command(Command::Qwerty { enabled: false }).unwrap();
     assert!(runtime
         .command(Command::Settings {
