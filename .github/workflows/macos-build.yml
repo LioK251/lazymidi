@@ -29,6 +29,9 @@ jobs:
     runs-on: ${{ matrix.arch == 'aarch64' && inputs.qualify_mps && fromJSON('["self-hosted", "macOS", "ARM64", "mps"]') || matrix.os }}
     timeout-minutes: 45
     steps:
+      - name: Select Xcode 26 for ScreenCaptureKit's Metal dependency
+        if: runner.environment == 'github-hosted'
+        run: echo "DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:

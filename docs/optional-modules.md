@@ -315,6 +315,9 @@ status of its own jobs.
 
 ## Build and qualification
 
+For macOS builds, select Xcode 26.3 to compile ScreenCaptureKit's Metal
+dependency. The packaged app still targets macOS 14 and later.
+
 Run the **Runtime tools** workflow to prepare FFmpeg and ffprobe
 for each platform. It builds FFmpeg 8.1.3, OpenSSL 3.5.9 and LAME 3.100 from
 pinned source archives with GPL and nonfree components disabled. The tools and
