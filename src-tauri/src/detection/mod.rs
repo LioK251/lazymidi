@@ -84,7 +84,7 @@ impl Frame {
         let scale = self.rect.w.div_ceil(1920).max(self.rect.h.div_ceil(1200));
         let mut rgb = Vec::new();
         for row in self.pixels.chunks_exact(self.rect.w * 4).step_by(scale) {
-            for px in row.chunks_exact(4).step_by(scale) {
+            for px in row.as_chunks::<4>().0.iter().step_by(scale) {
                 rgb.extend_from_slice(&[px[2], px[1], px[0]]);
             }
         }
@@ -406,7 +406,7 @@ mod tests {
             .unwrap();
         let mut data = vec![0; reader.output_buffer_size().unwrap()];
         let info = reader.next_frame(&mut data).unwrap();
-        for p in data.chunks_exact_mut(4) {
+        for p in data.as_chunks_mut::<4>().0 {
             p.swap(0, 2);
         }
         let rect = Rect::new(info.width as usize, info.height as usize, None).unwrap();

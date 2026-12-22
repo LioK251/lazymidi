@@ -209,7 +209,9 @@ impl Frame {
             }
             // The minus can occupy a single scanline between two sample rows.
             let bar = samples[16..48]
-                .chunks_exact(8)
+                .as_chunks::<8>()
+                .0
+                .iter()
                 .any(|line| line.iter().filter(|&&v| v > 0.5).count() >= 4);
             let corners = [0, 1, 2, 5, 6, 7, 56, 57, 58, 61, 62, 63]
                 .iter()
