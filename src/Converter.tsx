@@ -9,9 +9,13 @@ import SheetRangeEditor,{TransposeInput} from "./SheetRangeEditor";
 import {listen} from "@tauri-apps/api/event";
 import {converterRequest,defaults,transposeModes,gamePoints,pitchPoints,visualizerSetting,displayName,transposeRange} from "./converter-api";
 import type {Point,Values,SheetContent} from "./converter-api";
-type RuntimeStatus={status:{running:boolean;installing:boolean;phase?:string|null;component?:string|null;received:number;total:number;error:string|null};components:{devices:string[];downloader:{version:string;channel:string}|null;javascript:string|null};variants:string[];version:string;platform?:string};
+type RuntimeStatus={status:{running:boolean;installing:boolean;phase?:string|null;component?:string|null;received:number;total:number;error:string|null};components:{devices:string[];downloader:{version:string;channel:string}|null;javascript:string|null;youtube_cookies?:boolean};variants:string[];version:string;platform?:string};
 const deviceNames:Record<string,string>={cpu:"CPU",cuda:"NVIDIA CUDA",mps:"Apple Core ML"};
 const setupItems:Record<string,string>={model:"the piano model",downloader:"the link downloader",deno:"YouTube support"};
+function isYoutubeAuthError(error?:string){
+  const text=(error??"").toLowerCase();
+  return text.includes("not a bot")||text.includes("cookies.txt")||text.includes("cookies-from-browser");
+}
 function linkType(url:string){
   try{
     const raw=url.trim();
@@ -112,6 +116,20 @@ export default function Converter({active,showPiano=true,onError}:{active:boolea
   async function savePreference(key:"always_open_float"|"compute_device",value:boolean|string){
     await converterRequest("/api/settings",{[key]:value});
     setting(key,value);
+  }
+  async function importYoutubeCookies(){
+    const result=await dialog<{youtube_cookies?:boolean}|null>("converter_pick",{kind:"cookies"});
+    if(!result)return;
+    setRuntime(await invoke<RuntimeStatus>("converter_status"));
+    setMessage("YouTube cookies.txt saved.");
+  }
+  async function openYoutubeCookies(){
+    await invoke("converter_open_cookies");
+  }
+  async function clearYoutubeCookies(){
+    await converterRequest("/api/youtube-cookies/clear",{});
+    setRuntime(await invoke<RuntimeStatus>("converter_status"));
+    setMessage("YouTube cookies.txt cleared.");
   }
   function manualPoints(){const value=JSON.parse(points) as {chord:number;value:number}[];if(!Array.isArray(value)||value.some(p=>!p||!Number.isInteger(p.chord)||p.chord<0||!Number.isInteger(p.value)||p.value < -50||p.value>50))throw new Error("Manual points need a chord index and value from −50 to 50.");return value;}
   function sheetSettings(overrides:Values={}){return {...settings,manual_transpose_points:pitchPoints(manualPoints()),...overrides};}
@@ -216,7 +234,7 @@ export default function Converter({active,showPiano=true,onError}:{active:boolea
         </div>}
         {setupBusy&&<div className="runtime-progress" role="status"><p>{setupLabel}</p><progress aria-label="Setup progress" max={runtime?.status.total||1} value={setupProgress?runtime?.status.received:undefined}/>{setupProgress&&<small>{size(runtime?.status.received??0)} / {size(runtime?.status.total??0)}</small>}<button disabled={phase==="cancelling"} onClick={()=>void invoke("converter_stop").catch(e=>onError(api.errorText(e)))}>Cancel setup</button></div>}
         {runtime?.status.error&&<div className="notice error" role="alert">{runtime.status.error}</div>}
-        {setupDevice&&<details className="converter-advanced"><summary>Advanced options</summary>
+        {setupDevice&&<details className="advanced converter-advanced"><summary>Advanced options <span className="muted">{deviceNames[device]??deviceNames[setupDevice]??setupDevice}</span></summary>
           <label className="field">Preferred device<select value={setupDevice} disabled={toolsDisabled} onChange={e=>void run(()=>savePreference("compute_device",e.target.value))}>
             {runtime?.variants.map(d=><option key={d} value={d}>{deviceNames[d]??d}</option>)}
           </select></label>
@@ -226,14 +244,25 @@ export default function Converter({active,showPiano=true,onError}:{active:boolea
             <button disabled={toolsDisabled} onClick={()=>void setup("converter_use_environment",{device:setupDevice},true)}>Use custom model folder…</button>
           </div>
           <p className="help">Choose a folder only if you have your own Transkun ONNX model.</p>
-          {source==="link"&&<><h3>Link downloader</h3>
+          {source==="link"&&<>
+            <h3>Link downloader</h3>
             <p className="help">{downloader?`Using yt-dlp ${downloader.version} (${downloader.channel}). `:""}Nightly releases include the latest site fixes.</p>
             <div className="source-actions">
               {downloader&&<button disabled={toolsDisabled} onClick={()=>void install("update-link-tools")}>Update link tools</button>}
               <button disabled={toolsDisabled} onClick={()=>void install(downloader?.channel==="nightly"?"downloader-stable":"downloader-nightly")}>{downloader?.channel==="nightly"?"Switch to stable downloader":"Use nightly downloader"}</button>
-            </div></>}
+            </div>
+            <h3>YouTube cookies</h3>
+            <p className="help">{runtime?.components.youtube_cookies?"Using saved cookies.txt for YouTube downloads.":"Optional. Needed only if YouTube asks you to sign in to confirm you're not a bot."}</p>
+            <div className="source-actions">
+              {runtime?.components.youtube_cookies?<>
+                <button disabled={toolsDisabled} onClick={()=>void run(openYoutubeCookies)}>Open cookies.txt</button>
+                <button disabled={toolsDisabled} onClick={()=>void run(clearYoutubeCookies)}>Clear cookies.txt</button>
+              </>:
+                <button disabled={toolsDisabled} onClick={()=>void run(importYoutubeCookies)}>Import cookies.txt…</button>}
+            </div>
+          </>}
         </details>}
-        {job&&<div className="control-block" role="status"><h2>{job.status==="completed"?"MIDI ready":job.status==="error"?"Conversion failed":job.status==="cancelled"?"Conversion cancelled":"Converting…"}</h2><p>{job.error??job.progress??displayName(job.midi_name??"")}</p>{jobId&&source==="file"&&<button onClick={()=>void run(()=>converterRequest(`/api/stop/${jobId}`,{}))}>Cancel</button>}{job.status==="completed"&&<div className="button-row"><button className="primary" disabled={!ready||busy||!job.midi_name} onClick={()=>openSheet(job.midi_name!)}>QWERTY</button>{showPiano&&<button disabled={!ready||busy||!job.midi_name} onClick={()=>openPiano(job.midi_name!)}>Piano</button>}<button disabled={!ready||busy||!job.midi_name} onClick={()=>void openVisualizer(job.midi_name!)}>Preview piano</button><button onClick={()=>setSection("Library")}>Open in Library</button></div>}{job.status==="error"&&lastLinkUsedDownloader&&<div><p>Update link tools, then try the link again.</p><button disabled={toolsDisabled} onClick={()=>void install("update-link-tools")}>Update link tools</button></div>}{job.status==="error"&&device!=="cpu"&&devices.includes("cpu")&&<button onClick={()=>void run(async()=>{await savePreference("compute_device","cpu");setMessage("CPU selected. Submit the file or link again to retry.");})}>Use CPU for retry</button>}</div>}
+        {job&&<div className="control-block" role="status"><h2>{job.status==="completed"?"MIDI ready":job.status==="error"?"Conversion failed":job.status==="cancelled"?"Conversion cancelled":"Converting…"}</h2><p>{job.error??job.progress??displayName(job.midi_name??"")}</p>{jobId&&source==="file"&&<button onClick={()=>void run(()=>converterRequest(`/api/stop/${jobId}`,{}))}>Cancel</button>}{job.status==="completed"&&<div className="button-row"><button className="primary" disabled={!ready||busy||!job.midi_name} onClick={()=>openSheet(job.midi_name!)}>QWERTY</button>{showPiano&&<button disabled={!ready||busy||!job.midi_name} onClick={()=>openPiano(job.midi_name!)}>Piano</button>}<button disabled={!ready||busy||!job.midi_name} onClick={()=>void openVisualizer(job.midi_name!)}>Preview piano</button><button onClick={()=>setSection("Library")}>Open in Library</button></div>}{job.status==="error"&&lastLinkUsedDownloader&&(isYoutubeAuthError(job.error)?<div><p>YouTube requested sign-in verification. Import a cookies.txt file in Advanced options or disconnect any VPN, then try again.</p><div className="button-row"><button className="primary" disabled={toolsDisabled} onClick={()=>void run(runtime?.components.youtube_cookies?openYoutubeCookies:importYoutubeCookies)}>{runtime?.components.youtube_cookies?"Open cookies.txt":"Import cookies.txt…"}</button><button disabled={toolsDisabled} onClick={()=>void install("update-link-tools")}>Update link tools</button></div></div>:<div><p>Update link tools, then try the link again.</p><button disabled={toolsDisabled} onClick={()=>void install("update-link-tools")}>Update link tools</button></div>)}{job.status==="error"&&device!=="cpu"&&devices.includes("cpu")&&<button onClick={()=>void run(async()=>{await savePreference("compute_device","cpu");setMessage("CPU selected. Submit the file or link again to retry.");})}>Use CPU for retry</button>}</div>}
         <p className="help">Best for solo piano. Mixed instruments may produce extra or missing notes.</p></section>
         <aside className="secondary-panel"><h2>MIDI library</h2><div className="button-row"><button disabled={!ready||busy} onClick={()=>void run(()=>upload("midi"))}>Import MIDI</button><button disabled={!ready} onClick={()=>setSection("Library")}>Open Library ({files.length})</button></div>
           <button disabled={!ready||busy||setupBusy||!!jobId} onClick={()=>void importLibrary()}>Import MIDI folder</button>

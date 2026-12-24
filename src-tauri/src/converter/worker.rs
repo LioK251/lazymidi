@@ -240,6 +240,27 @@ impl Session {
         }
     }
 }
+fn format_download_error(source: &str, err: &str, used_cookies: bool) -> String {
+    let lower = err.to_ascii_lowercase();
+    if source == "youtube"
+        && (lower.contains("confirm you're not a bot")
+            || lower.contains("confirm youre not a bot")
+            || lower.contains("confirm you\u{2019}re not a bot")
+            || lower.contains("use --cookies-from-browser or --cookies"))
+    {
+        return if !used_cookies {
+            format!(
+                "YouTube asked to sign in to confirm you're not a bot. Import a YouTube cookies.txt file in Convert → Media link → Advanced options, or disconnect any VPN/proxy, then try again. {err}"
+            )
+        } else {
+            format!(
+                "YouTube still asked to sign in to confirm you're not a bot. Your YouTube cookies may be expired or rotated—update cookies.txt (via Open cookies.txt or a fresh export from a private window) in Convert → Media link → Advanced options, or try without a VPN/proxy. {err}"
+            )
+        };
+    }
+    format!("Media download failed. Check the link or update yt-dlp in Convert. {err}")
+}
+
 pub(super) struct Conversion {
     pub midi: Vec<u8>,
     pub stem: String,
@@ -299,19 +320,21 @@ pub(super) fn convert(
                 cmd.arg("--js-runtimes")
                     .arg(format!("{kind}:{}", path.display()));
             }
-            let cookies = service
-                .library
-                .lock()
-                .map_err(msg)?
-                .data
-                .join("cookies.txt");
-            if source == "youtube" && cookies.is_file() && !super::library::linked(&cookies)? {
-                cmd.arg("--cookies").arg(cookies);
+            let mut used_cookies = false;
+            if source == "youtube" {
+                let cookies = {
+                    let lib = service.library.lock().map_err(msg)?;
+                    let cookies = lib.cookies_path();
+                    (cookies.is_file() && !super::library::linked(&cookies)?).then_some(cookies)
+                };
+                if let Some(cookies) = cookies {
+                    cmd.arg("--cookies").arg(cookies);
+                    used_cookies = true;
+                }
             }
             cmd.arg("--").arg(url.as_str());
-            let output = assets::run(&mut cmd, cancel, Duration::from_secs(3600)).map_err(|e| {
-                format!("Media download failed. Check the link or update yt-dlp in Convert. {e}")
-            })?;
+            let output = assets::run(&mut cmd, cancel, Duration::from_secs(3600))
+                .map_err(|e| format_download_error(source, &e, used_cookies))?;
             let path = PathBuf::from(
                 output
                     .lines()
@@ -446,5 +469,26 @@ mod tests {
             &Url::parse("https://media.discordapp.net/attachments/1/2/cover.png").unwrap()
         ));
         assert!(artwork_url("discord", &json!({})).is_none());
+    }
+
+    #[test]
+    fn format_download_error_covers_youtube_bot_check_and_generic_errors() {
+        let bot_err = "ERROR: Sign in to confirm you’re not a bot. Use --cookies-from-browser or --cookies for the authentication.";
+        let no_cookies = format_download_error("youtube", bot_err, false);
+        assert!(no_cookies.contains("YouTube asked to sign in to confirm you're not a bot."));
+        assert!(no_cookies.contains(bot_err));
+
+        let with_cookies =
+            format_download_error("youtube", "Sign in to confirm you're not a bot", true);
+        assert!(
+            with_cookies.contains("YouTube still asked to sign in to confirm you're not a bot.")
+        );
+        assert!(with_cookies.contains("Open cookies.txt"));
+
+        let generic = format_download_error("youtube", "HTTP Error 404: Not Found", false);
+        assert!(generic.starts_with("Media download failed."));
+
+        let non_youtube = format_download_error("tiktok", bot_err, false);
+        assert!(non_youtube.starts_with("Media download failed."));
     }
 }

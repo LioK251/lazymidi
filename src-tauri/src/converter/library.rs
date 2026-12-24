@@ -253,6 +253,7 @@ pub(super) fn valid_settings(mut value: Value) -> Result<Value> {
     }
     let obj = value.as_object_mut().ok_or("Invalid converter settings.")?;
     obj.remove("visualizer_hands");
+    obj.remove("youtube_cookies_browser");
     for (key, low, high) in [
         ("quantize", 0., 1000.),
         ("resilience", 0., 100.),
@@ -360,6 +361,107 @@ impl Library {
     fn save_settings(&self, v: Value) -> Result<Value> {
         store_json(&self.data.join("settings.json"), &valid_settings(v)?)?;
         Ok(json!({"status":"success","message":"Settings saved"}))
+    }
+    pub(super) fn cookies_path(&self) -> PathBuf {
+        self.data.join("cookies.txt")
+    }
+    pub(super) fn existing_cookies_path(&self) -> Result<PathBuf> {
+        let path = self.cookies_path();
+        match fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err("No saved cookies.txt file found.".into());
+            }
+            Err(e) => return Err(msg(e)),
+            Ok(_) => {}
+        }
+        if linked(&path)? {
+            return Err("Linked cookies.txt is not supported.".into());
+        }
+        if !path.is_file() {
+            return Err("No saved cookies.txt file found.".into());
+        }
+        Ok(path)
+    }
+    pub(super) fn has_youtube_cookies(&self) -> bool {
+        let path = self.cookies_path();
+        path.is_file() && !linked(&path).unwrap_or(true)
+    }
+    pub(super) fn import_youtube_cookies(&self, path: &Path) -> Result<Value> {
+        if linked(path)? {
+            return Err("Linked cookie files are not supported.".into());
+        }
+        if ext(path) != "txt" {
+            return Err("Choose a cookies.txt file.".into());
+        }
+        let bytes = read_limited(path, 4 * 1024 * 1024)?;
+        let text = std::str::from_utf8(&bytes)
+            .map_err(|_| "Choose a valid Netscape cookies.txt file.".to_string())?;
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+        let has_cookie = text.lines().any(|line| {
+            if line.trim().is_empty() {
+                return false;
+            }
+            let entry = if let Some(rest) = line.strip_prefix("#HttpOnly_") {
+                rest
+            } else if line.starts_with('#') {
+                return false;
+            } else {
+                line
+            };
+            let mut fields = entry.split('\t');
+            let domain = fields.next().unwrap_or("");
+            let _flag = fields.next();
+            let _path = fields.next();
+            let _secure = fields.next();
+            let _expiration = fields.next();
+            let name = fields.next().unwrap_or("");
+            let value = fields.next();
+            let extra = fields.next();
+            !domain.trim().is_empty()
+                && !name.trim().is_empty()
+                && value.is_some()
+                && extra.is_none()
+        });
+        if !has_cookie {
+            return Err("Choose a valid Netscape cookies.txt file.".into());
+        }
+        let dest = self.cookies_path();
+        match fs::symlink_metadata(&dest) {
+            Ok(_) => {
+                if linked(&dest)? {
+                    return Err("Linked cookies.txt is not supported.".into());
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(msg(e)),
+        }
+        let mut tmp = tempfile::NamedTempFile::new_in(&self.data).map_err(msg)?;
+        tmp.write_all(text.as_bytes()).map_err(msg)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            tmp.as_file()
+                .set_permissions(fs::Permissions::from_mode(0o600))
+                .map_err(msg)?;
+        }
+        tmp.as_file().sync_all().map_err(msg)?;
+        tmp.persist(&dest).map_err(msg)?;
+        Ok(json!({"youtube_cookies": true}))
+    }
+    pub(super) fn clear_youtube_cookies(&self) -> Result<Value> {
+        let dest = self.cookies_path();
+        match fs::symlink_metadata(&dest) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(json!({"youtube_cookies": false}));
+            }
+            Err(e) => return Err(msg(e)),
+            Ok(_) => {}
+        }
+        if linked(&dest)? {
+            return Err("Linked cookies.txt is not supported.".into());
+        }
+        fs::remove_file(&dest).map_err(msg)?;
+        Ok(json!({"youtube_cookies": false}))
     }
     fn records(&self) -> Result<Vec<Value>> {
         match read_store(&self.data.join("history.json"), json!([]))? {
@@ -1088,5 +1190,88 @@ mod tests {
             fs::read(source.join("converted/piano.mid")).unwrap(),
             b"MThd new"
         );
+    }
+    #[test]
+    fn youtube_cookies_import_validation_and_clear() {
+        let temp = tempfile::tempdir().unwrap();
+        let lib = Library::open(temp.path().join("data")).unwrap();
+        assert!(!lib.has_youtube_cookies());
+        assert_eq!(
+            lib.existing_cookies_path().unwrap_err(),
+            "No saved cookies.txt file found."
+        );
+        assert_eq!(
+            lib.clear_youtube_cookies().unwrap(),
+            json!({"youtube_cookies": false})
+        );
+
+        let valid = temp.path().join("cookies.txt");
+        fs::write(
+            &valid,
+            "# Netscape HTTP Cookie File\n\n.youtube.com\tTRUE\t/\tTRUE\t1893456000\tSID\tabc123\n",
+        )
+        .unwrap();
+        assert_eq!(
+            lib.import_youtube_cookies(&valid).unwrap(),
+            json!({"youtube_cookies": true})
+        );
+        assert!(lib.has_youtube_cookies());
+        assert_eq!(lib.existing_cookies_path().unwrap(), lib.cookies_path());
+        assert_eq!(
+            fs::read_to_string(lib.cookies_path()).unwrap(),
+            fs::read_to_string(&valid).unwrap()
+        );
+
+        let http_only = temp.path().join("httponly.txt");
+        fs::write(
+            &http_only,
+            "# Netscape HTTP Cookie File\n#HttpOnly_.youtube.com\tTRUE\t/\tTRUE\t1893456000\tHSID\txyz789\n",
+        )
+        .unwrap();
+        assert_eq!(
+            lib.import_youtube_cookies(&http_only).unwrap(),
+            json!({"youtube_cookies": true})
+        );
+        assert!(lib.has_youtube_cookies());
+
+        assert_eq!(
+            lib.clear_youtube_cookies().unwrap(),
+            json!({"youtube_cookies": false})
+        );
+        assert!(!lib.has_youtube_cookies());
+        assert_eq!(
+            lib.existing_cookies_path().unwrap_err(),
+            "No saved cookies.txt file found."
+        );
+
+        let wrong_ext = temp.path().join("cookies.json");
+        fs::write(&wrong_ext, ".youtube.com\tTRUE\t/\tTRUE\t1\tSID\tval\n").unwrap();
+        assert_eq!(
+            lib.import_youtube_cookies(&wrong_ext).unwrap_err(),
+            "Choose a cookies.txt file."
+        );
+
+        let invalid = temp.path().join("invalid.txt");
+        fs::write(&invalid, "# Just a comment\nnot a valid cookie line\n").unwrap();
+        assert_eq!(
+            lib.import_youtube_cookies(&invalid).unwrap_err(),
+            "Choose a valid Netscape cookies.txt file."
+        );
+
+        let empty = temp.path().join("empty.txt");
+        fs::write(&empty, "").unwrap();
+        assert_eq!(
+            lib.import_youtube_cookies(&empty).unwrap_err(),
+            "Choose a valid Netscape cookies.txt file."
+        );
+    }
+    #[test]
+    fn valid_settings_strips_legacy_youtube_cookies_browser() {
+        for value in [json!("firefox"), json!(""), json!(123)] {
+            let res =
+                valid_settings(json!({"quantize": 50, "youtube_cookies_browser": value})).unwrap();
+            assert!(res.get("youtube_cookies_browser").is_none());
+            assert_eq!(res["quantize"], 50);
+        }
     }
 }

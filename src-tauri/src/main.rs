@@ -94,6 +94,7 @@ fn main() {
             converter::converter_use_environment,
             converter::converter_stop,
             converter::converter_pick,
+            converter::converter_open_cookies,
             converter::converter_export
         ])
         .setup(move |app| {

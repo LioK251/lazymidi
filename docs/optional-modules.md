@@ -158,12 +158,20 @@ the failed job and submit the link again. You can also update from
 the JavaScript helper managed by lazymidi. System installations of Deno,
 Node.js, QuickJS or Bun can also supply JavaScript. [yt-dlp](https://github.com/yt-dlp/yt-dlp)
 
+If YouTube asks you to sign in to confirm you’re not a bot, open
+**Convert → Media link → Advanced options** under **YouTube cookies**. Choose
+**Import cookies.txt…** to import a Netscape `cookies.txt` file, **Open
+cookies.txt** to open the saved file directly in your default text editor, or
+**Clear cookies.txt** to remove it. Failed jobs that hit a YouTube bot check
+also show recovery guidance and a direct cookies action.
+
 ### Advanced options
 
 Expand **Advanced options** in **Convert** to choose a **Preferred device**,
 set up a device or restore its standard model. Under **Media link**, the same
-section lets you switch between stable and nightly downloader releases. The device
-preference saves immediately and applies to local and browser jobs.
+section lets you switch between stable and nightly downloader releases and
+manage YouTube cookies. The device preference saves immediately and applies to
+local and browser jobs.
 
 | Platform | Supported devices |
 | --- | --- |

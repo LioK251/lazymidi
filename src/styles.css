@@ -91,9 +91,9 @@ button.sheet-note:focus-visible {outline:1px solid var(--accent);outline-offset:
 .runtime-progress progress {width:100%;accent-color:var(--accent);}
 .runtime-progress small {display:block;margin-top:6px;color:var(--muted);}
 .converter-workflow.split {padding:0;min-height:0;}
-.converter-advanced {margin:20px 0;}
-.converter-advanced > summary {margin-bottom:12px;}
+.converter-advanced {margin:8px 0 16px;}
 .converter-advanced > .field {max-width:340px;}
+.converter-advanced > h3 {font-size:12px;margin:16px 0 6px;color:var(--text);}
 .source-actions {display:flex;gap:8px;flex-wrap:wrap;}
 .converter-source {margin:16px 0;}
 .converter-drop {border:1px dashed var(--border);padding:30px 16px;text-align:center;}

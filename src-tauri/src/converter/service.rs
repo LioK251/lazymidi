@@ -318,6 +318,7 @@ impl Native {
                     .unwrap_or(10),
             ),
             ("POST", "/api/history/delete") => lib()?.delete(&body),
+            ("POST", "/api/youtube-cookies/clear") => lib()?.clear_youtube_cookies(),
             ("GET", "/api/soundfonts") => lib()?.soundfonts(),
             ("GET", "/api/sheet-content") => {
                 lib()?.sheet_content(query.get("filename").ok_or("Missing sheet filename.")?)
@@ -426,6 +427,11 @@ impl Native {
             "background" | "soundfont" => {
                 self.library.lock().map_err(msg)?.import_asset(path, kind)
             }
+            "cookies" => self
+                .library
+                .lock()
+                .map_err(msg)?
+                .import_youtube_cookies(path),
             _ => Err("Unknown converter file type.".into()),
         }
     }

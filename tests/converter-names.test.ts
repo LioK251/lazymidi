@@ -5,9 +5,13 @@ import {displayName} from "../src/converter-api";
 
 it.each([
   ["Song_transkun.mid","Song.mid","Song_lazymidi.mid"],
+  ["Song_lazymidi.mid","Song.mid","Song_lazymidi.mid"],
+  ["Song_lazymidi_2.mid","Song_2.mid","Song_lazymidi_2.mid"],
+  ["Song_lazymidi","Song","Song_lazymidi"],
   ["曲_TRANSKUN_2_sheets.txt","曲_2_sheets.txt","曲_lazymidi_2_sheets.txt"],
   ["Song_transkun","Song","Song_lazymidi"],
   ["Song_transkun_remix.mid","Song_transkun_remix.mid","Song_transkun_remix.mid"],
+  ["Song_lazymidi_remix.mid","Song_lazymidi_remix.mid","Song_lazymidi_remix.mid"],
   ["Original.mid","Original.mid","Original.mid"],
 ])("formats %s without changing the source ID",(source,display,download)=>{
   expect(displayName(source)).toBe(display);

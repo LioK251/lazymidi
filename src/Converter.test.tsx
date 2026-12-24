@@ -655,3 +655,76 @@ it("clamps removed library pages on refresh and resets to the first page only fo
   fireEvent.change(screen.getByRole("textbox",{name:"Search library"}),{target:{value:"Song"}});
   expect(screen.getByText("1–24 of 60")).toBeTruthy();
 });
+
+it("imports, opens, and clears YouTube cookies.txt in Advanced options",async()=>{
+  const original=vi.mocked(invoke).getMockImplementation()!;
+  let hasCookies=false;
+  vi.mocked(invoke).mockImplementation(async(command,args)=>{
+    if(command==="converter_status"){
+      const status=nativeStatus();
+      return {...status,components:{...status.components,youtube_cookies:hasCookies}};
+    }
+    if(command==="converter_pick"&&(args as {kind?:string})?.kind==="cookies"){
+      hasCookies=true;
+      return {youtube_cookies:true};
+    }
+    if(command==="converter_open_cookies")return null;
+    if((args as {path?:string})?.path==="/api/youtube-cookies/clear"){
+      hasCookies=false;
+      return {youtube_cookies:false};
+    }
+    return original(command,args);
+  });
+  await act(async()=>{render(<Converter active onError={vi.fn()}/>);});
+  const options=advancedOptions();
+  expect(options.getByText(/Optional\. Needed only if YouTube asks/)).toBeTruthy();
+  expect(options.queryByRole("button",{name:"Open cookies.txt"})).toBeNull();
+  expect(options.queryByRole("button",{name:"Clear cookies.txt"})).toBeNull();
+  expect(options.queryByLabelText("Browser cookies (fallback)")).toBeNull();
+  await act(async()=>{fireEvent.click(options.getByRole("button",{name:"Import cookies.txt…"}));});
+  expect(invoke).toHaveBeenCalledWith("converter_pick",{kind:"cookies"});
+  expect(options.getByText("Using saved cookies.txt for YouTube downloads.")).toBeTruthy();
+  expect(options.queryByRole("button",{name:"Replace cookies.txt…"})).toBeNull();
+  expect(options.queryByLabelText("Browser cookies (fallback)")).toBeNull();
+  expect(options.getByRole("button",{name:"Open cookies.txt"})).toBeTruthy();
+  expect(options.getByRole("button",{name:"Clear cookies.txt"})).toBeTruthy();
+  expect(screen.getByRole("status").textContent).toContain("YouTube cookies.txt saved.");
+  await act(async()=>{fireEvent.click(options.getByRole("button",{name:"Open cookies.txt"}));});
+  expect(invoke).toHaveBeenCalledWith("converter_open_cookies");
+  await act(async()=>{fireEvent.click(options.getByRole("button",{name:"Clear cookies.txt"}));});
+  expect(invoke).toHaveBeenCalledWith("converter_request",{method:"POST",path:"/api/youtube-cookies/clear",body:{}});
+  expect(options.getByRole("button",{name:"Import cookies.txt…"})).toBeTruthy();
+  expect(options.queryByRole("button",{name:"Open cookies.txt"})).toBeNull();
+  expect(options.queryByRole("button",{name:"Clear cookies.txt"})).toBeNull();
+  expect(screen.getByRole("status").textContent).toContain("YouTube cookies.txt cleared.");
+});
+
+it("shows targeted YouTube sign-in recovery actions on bot-check failures",async()=>{
+  const original=vi.mocked(invoke).getMockImplementation()!;
+  let hasCookies=false;
+  vi.mocked(invoke).mockImplementation(async(command,args)=>{
+    if(command==="converter_status"){
+      const status=nativeStatus();
+      return {...status,components:{...status.components,youtube_cookies:hasCookies}};
+    }
+    if(command==="converter_pick"&&(args as {kind?:string})?.kind==="cookies"){
+      hasCookies=true;
+      return {youtube_cookies:true};
+    }
+    if(command==="converter_open_cookies")return null;
+    if((args as {path?:string})?.path==="/api/convert")throw new Error("Sign in to confirm you're not a bot");
+    return original(command,args);
+  });
+  await act(async()=>{render(<Converter active onError={vi.fn()}/>);});
+  fireEvent.click(screen.getByRole("button",{name:"Media link"}));
+  fireEvent.change(screen.getByLabelText("Media link"),{target:{value:"https://youtube.com/watch?v=test"}});
+  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Convert link"}));});
+  const failed=screen.getByText("Sign in to confirm you're not a bot").parentElement!;
+  expect(within(failed).getByText(/YouTube requested sign-in verification/)).toBeTruthy();
+  expect(within(failed).getByRole("button",{name:"Update link tools"})).toBeTruthy();
+  await act(async()=>{fireEvent.click(within(failed).getByRole("button",{name:"Import cookies.txt…"}));});
+  expect(invoke).toHaveBeenCalledWith("converter_pick",{kind:"cookies"});
+  expect(screen.getByText("YouTube cookies.txt saved.")).toBeTruthy();
+  await act(async()=>{fireEvent.click(within(failed).getByRole("button",{name:"Open cookies.txt"}));});
+  expect(invoke).toHaveBeenCalledWith("converter_open_cookies");
+});

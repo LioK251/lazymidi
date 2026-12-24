@@ -199,6 +199,7 @@ fn approved(path: &str, method: &str) -> bool {
             "/api/settings",
             "/api/convert-to-sheets",
             "/api/piano-sheet",
+            "/api/youtube-cookies/clear",
         ]
         .contains(&base),
         _ => false,
@@ -317,13 +318,26 @@ pub async fn converter_request(
 }
 #[tauri::command]
 pub async fn converter_status(app: tauri::AppHandle) -> Result<Value, Error> {
-    tauri::async_runtime::spawn_blocking(move||->NativeResult<Value>{
-        let native=native(&app)?;
-        let state=app.state::<App>();
-        let status=state.converter.lock().map_err(msg)?.status.lock().map_err(msg)?.clone();
-        Ok(json!({"status":status,"components":assets::inventory(&native.base),"variants":assets::variants(),
+    tauri::async_runtime::spawn_blocking(move || -> NativeResult<Value> {
+        let native = native(&app)?;
+        let state = app.state::<App>();
+        let status = state
+            .converter
+            .lock()
+            .map_err(msg)?
+            .status
+            .lock()
+            .map_err(msg)?
+            .clone();
+        let mut components = assets::inventory(&native.base);
+        components["youtube_cookies"] =
+            json!(native.library.lock().map_err(msg)?.has_youtube_cookies());
+        Ok(json!({"status":status,"components":components,"variants":assets::variants(),
             "platform":format!("{}-{}",std::env::consts::OS,std::env::consts::ARCH),"version":"2.0"}))
-    }).await.map_err(msg)?.map_err(Error::from)
+    })
+    .await
+    .map_err(msg)?
+    .map_err(Error::from)
 }
 fn begin_setup(
     app: &tauri::AppHandle,
@@ -467,6 +481,7 @@ pub async fn converter_pick(
             ],
             "soundfont" => vec!["sf2"],
             "background" => vec!["png", "jpg", "jpeg", "webp", "gif", "mp4", "webm", "mov"],
+            "cookies" => vec!["txt"],
             "import" => vec![],
             _ => return Err("Unknown converter file type.".into()),
         };
@@ -476,10 +491,11 @@ pub async fn converter_pick(
                 .set_title("Import MIDI folder")
                 .blocking_pick_folder()
         } else {
-            app.dialog()
-                .file()
-                .add_filter(&kind, &extensions)
-                .blocking_pick_file()
+            let mut dialog = app.dialog().file().add_filter(&kind, &extensions);
+            if kind == "cookies" {
+                dialog = dialog.set_title("Choose YouTube cookies.txt");
+            }
+            dialog.blocking_pick_file()
         };
         let Some(path) = path else {
             return Ok(None);
@@ -487,6 +503,20 @@ pub async fn converter_pick(
         let path = path.into_path().map_err(|e| e.to_string())?;
         let service = native(&app)?;
         service.pick(&kind, &path, device.as_deref()).map(Some)
+    })
+    .await
+    .map_err(msg)?
+    .map_err(Error::from)
+}
+#[tauri::command]
+pub async fn converter_open_cookies(app: tauri::AppHandle) -> Result<(), Error> {
+    tauri::async_runtime::spawn_blocking(move || -> NativeResult<()> {
+        let path = native(&app)?
+            .library
+            .lock()
+            .map_err(msg)?
+            .existing_cookies_path()?;
+        open::that_detached(&path).map_err(|e| format!("Could not open cookies.txt: {e}"))
     })
     .await
     .map_err(msg)?
@@ -795,6 +825,8 @@ mod tests {
     #[test]
     fn approved_operations_exclude_arbitrary_paths() {
         assert!(approved("/api/history?limit=200", "GET"));
+        assert!(approved("/api/youtube-cookies/clear", "POST"));
+        assert!(!approved("/api/youtube-cookies/clear", "GET"));
         assert!(!approved("/api/import-data", "POST"));
         assert!(!approved("http://example.com", "GET"));
         assert!(!approved("/api/status/../../settings", "GET"));
