@@ -34,6 +34,8 @@ const SHIFTED: &[u8] = b"!@#$%^&*()QWERTYUIOPASDFGHJKLZXCBVNM";
 struct Options {
     resilience: f64,
     quantize: f64,
+    sequential_quantizes: bool,
+    classic_chord_order: bool,
     break_lines_every: f64,
     break_lines_how: String,
     transpose_mode: Option<String>,
@@ -55,6 +57,8 @@ impl Default for Options {
         Self {
             resilience: 2.0,
             quantize: 35.0,
+            sequential_quantizes: false,
+            classic_chord_order: true,
             break_lines_every: 4.0,
             break_lines_how: "manually".into(),
             transpose_mode: None,
@@ -148,11 +152,12 @@ impl Chord {
     }
 }
 
-fn chords(midi: &Smf, quantize: f64) -> Result<Vec<Chord>> {
+fn chords(midi: &Smf, opt: &Options) -> Result<Vec<Chord>> {
     let tempos = tempos(midi)?;
     let mut notes = Vec::new();
+    let mut order = 0usize;
     for track in &midi.tracks {
-        let mut held: HashMap<(u8, u8), Vec<u64>> = HashMap::new();
+        let mut held: HashMap<(u8, u8), Vec<(u64, usize)>> = HashMap::new();
         for event in track {
             let EventKind::Channel { status, data } = &event.kind else {
                 continue;
@@ -169,11 +174,18 @@ fn chords(midi: &Smf, quantize: f64) -> Result<Vec<Chord>> {
                 return Err("Invalid MIDI note data.".into());
             }
             if command == 9 && velocity != 0 {
-                held.entry((channel, pitch)).or_default().push(event.tick);
+                held.entry((channel, pitch))
+                    .or_default()
+                    .push((event.tick, order));
+                order += 1;
             } else if let Some(starts) = held.get_mut(&(channel, pitch)) {
                 // PrettyMIDI releases all earlier overlapping strikes of this pitch together.
-                let count = starts.partition_point(|&tick| tick < event.tick);
-                notes.extend(starts[..count].iter().map(|&tick| (tick, pitch)));
+                let count = starts.partition_point(|&(tick, _)| tick < event.tick);
+                notes.extend(
+                    starts[..count]
+                        .iter()
+                        .map(|&(tick, order)| (tick, pitch, order)),
+                );
                 if count == 0 || count == starts.len() {
                     held.remove(&(channel, pitch));
                 } else {
@@ -182,13 +194,24 @@ fn chords(midi: &Smf, quantize: f64) -> Result<Vec<Chord>> {
             }
         }
     }
-    notes.sort_unstable();
+    if opt.classic_chord_order {
+        notes.sort_unstable();
+    } else {
+        notes.sort_unstable_by_key(|&(tick, _, order)| (tick, order));
+    }
     let mut groups: Vec<Chord> = Vec::new();
-    for (tick, pitch) in notes {
+    let mut previous_start = 0.0;
+    for (tick, pitch, _) in notes {
         let tempo = &tempos[tempos.partition_point(|t| t.tick <= tick) - 1];
         let start = tempo.at(tick);
+        let previous = std::mem::replace(&mut previous_start, start);
         if let Some(chord) = groups.last_mut() {
-            if start - chord.start < quantize / 1000.0 {
+            let anchor = if opt.sequential_quantizes {
+                previous
+            } else {
+                chord.start
+            };
+            if start - anchor < opt.quantize / 1000.0 {
                 chord.quantized |= start - chord.start > 0.001;
                 chord.pitches.push(pitch);
                 continue;
@@ -293,8 +316,15 @@ fn transpose(chords: &mut [Chord], opt: &Options, mode: &str) -> (i32, BTreeMap<
 }
 
 fn render_chord(chord: &mut Chord, opt: &Options) -> String {
-    chord.pitches.sort_unstable();
-    chord.pitches.dedup();
+    if opt.classic_chord_order {
+        chord.pitches.sort_unstable();
+        chord.pitches.dedup();
+    } else {
+        let mut seen = [false; 128];
+        chord
+            .pitches
+            .retain(|&p| !std::mem::replace(&mut seen[usize::from(p)], true));
+    }
     let curly = chord.quantized && opt.curly_braces_for_quantized_chords;
     let brackets = (chord.pitches.len() > 1).then_some(if curly { ('{', '}') } else { ('[', ']') });
     render_keys(&chord.pitches, brackets, opt)
@@ -307,7 +337,7 @@ fn render_keys(pitches: &[u8], brackets: Option<(char, char)>, opt: &Options) ->
         let Some(c) = key(i32::from(p)) else {
             continue;
         };
-        let target = if opt.include_out_of_range && !(36..=96).contains(&p) {
+        let target = if !(36..=96).contains(&p) {
             match opt.place_out_of_range_notes.as_str() {
                 "start" => &mut low,
                 "end" => &mut high,
@@ -385,11 +415,11 @@ impl Row {
         self.column += text.encode_utf16().count();
     }
 
-    fn flush(&mut self, lines: &mut Vec<(String, usize, Vec<ChordSpan>)>, end: usize) {
-        if !self.text.is_empty() {
-            let mut row = std::mem::take(self);
+    fn flush(&mut self, lines: &mut Vec<(String, usize, Vec<ChordSpan>)>) {
+        let mut row = std::mem::take(self);
+        if let Some(first) = row.spans.first() {
             row.text.truncate(row.text.trim_end().len());
-            lines.push((row.text, end, row.spans));
+            lines.push((row.text, first.chord, row.spans));
         }
     }
 }
@@ -418,8 +448,14 @@ pub fn generate(midi: &Smf, settings: &Value) -> Result<Sheet> {
         _ if opt.multi_transpose => "multi",
         _ => "auto",
     };
-    let mut chords = chords(midi, opt.quantize)?;
+    let mut chords = chords(midi, &opt)?;
     let (applied, regions) = transpose(&mut chords, &opt, mode);
+    if !opt.include_out_of_range {
+        // Keep the source indices for manual headings and range edits.
+        for chord in &mut chords {
+            chord.pitches.retain(|p| (36..=96).contains(p));
+        }
+    }
     let mut lines = Vec::new();
     let mut line = Row::default();
     let mut beats = 0.0;
@@ -429,9 +465,17 @@ pub fn generate(midi: &Smf, settings: &Value) -> Result<Sheet> {
     } else {
         4.0
     };
+    let mut last_display = None;
+    if regions.is_empty() || chords.is_empty() {
+        let initial = regions.get(&0).copied().unwrap_or(applied);
+        lines.push((format!("Transpose by: {}", -initial), 0, Vec::new()));
+        lines.push((String::new(), 0, Vec::new()));
+    }
     for i in 0..chords.len() {
-        if mode == "manual" && !line.text.is_empty() && regions.contains_key(&i) {
-            line.flush(&mut lines, i);
+        let display = regions.get(&i).map(|amount| -amount);
+        let heading = display.filter(|&value| mode == "manual" || last_display != Some(value));
+        if heading.is_some() {
+            line.flush(&mut lines);
             beats = 0.0;
         }
         let bpm = chords[i].bpm;
@@ -439,7 +483,7 @@ pub fn generate(midi: &Smf, settings: &Value) -> Result<Sheet> {
             if let Some(previous) = previous_tempo {
                 let change = ((bpm - previous) / previous * 100.0).abs();
                 if change >= 10.0 {
-                    line.flush(&mut lines, i);
+                    line.flush(&mut lines);
                     let direction = if bpm > previous { "faster" } else { "slower" };
                     lines.push((
                         format!(
@@ -455,6 +499,17 @@ pub fn generate(midi: &Smf, settings: &Value) -> Result<Sheet> {
             }
             previous_tempo = Some(bpm);
         }
+        if let Some(value) = heading {
+            let mut header = format!("Transpose by: {value}");
+            if let Some(previous) = last_display {
+                header.push_str(&format!(" ({:+})", value - previous));
+            }
+            lines.push((header, i, Vec::new()));
+            last_display = Some(value);
+        }
+        if chords[i].pitches.is_empty() {
+            continue;
+        }
         let start = line.column;
         line.push(&render_chord(&mut chords[i], &opt));
         if start < line.column {
@@ -464,7 +519,7 @@ pub fn generate(midi: &Smf, settings: &Value) -> Result<Sheet> {
                 end: line.column,
             });
         }
-        if let Some(next) = chords.get(i + 1) {
+        if let Some(next) = chords[i + 1..].iter().find(|c| !c.pitches.is_empty()) {
             let gap = next.start - chords[i].start;
             let beat = chords[i].seconds_per_beat();
             line.push(if opt.show_tempo_timing_marks {
@@ -474,59 +529,20 @@ pub fn generate(midi: &Smf, settings: &Value) -> Result<Sheet> {
             });
             beats += gap / beat;
             if beats >= line_length {
-                line.flush(&mut lines, i + 1);
+                line.flush(&mut lines);
                 beats = 0.0;
             }
-        } else {
-            line.push(" ");
         }
     }
-    line.flush(&mut lines, chords.len());
+    line.flush(&mut lines);
 
     let mut output = Vec::new();
     let mut map = Vec::new();
     let mut spans = Vec::new();
-    let mut start = 0;
-    let mut last_display = None;
-    if regions.is_empty() {
-        output.extend([format!("Transpose by: {}", -applied), String::new()]);
-        map.extend([0, 0]);
-        spans.extend([Vec::new(), Vec::new()]);
-    }
-    for (line, end, chords) in lines {
-        let comment = line.trim_start().starts_with("<!--");
-        if !comment {
-            if let Some(&amount) = regions.get(&start) {
-                let display = -amount;
-                if last_display != Some(display) || mode == "manual" {
-                    let mut header = format!("Transpose by: {display}");
-                    if let Some(previous) = last_display {
-                        header.push_str(&format!(" ({:+})", display - previous));
-                    }
-                    output.push(header);
-                    map.push(start);
-                    spans.push(Vec::new());
-                    last_display = Some(display);
-                }
-            }
-        }
+    for (line, start, chords) in lines {
         output.push(line);
         map.push(start);
         spans.push(chords);
-        if regions.is_empty() || !comment {
-            start = end;
-        }
-    }
-    if let Some(&initial) = regions.get(&0) {
-        if !output
-            .iter()
-            .take(5)
-            .any(|s| s.trim_start().starts_with("Transpose by:"))
-        {
-            output.splice(..0, [format!("Transpose by: {}", -initial), String::new()]);
-            map.splice(..0, [0, 0]);
-            spans.splice(..0, [Vec::new(), Vec::new()]);
-        }
     }
     // shortcut: multiline custom separators make line offsets ambiguous, offer range selection again with a single-line separator.
     if opt.out_of_range_separator.contains('\n') {
@@ -601,7 +617,7 @@ mod tests {
             (json!({"transpose_mode":"multi","resilience":0,"break_lines_every":2}), "<!-- Tempo: 120 BPM -->\nTranspose by: 11\n[:1'9qc] [Qw] - v,\n<!-- 25% faster - BPM changed to 150 -->\nTranspose by: -6 (-17)\nd h :1,\n<!-- 46% slower - BPM changed to 80 -->\nTranspose by: -1 (+5)\n[yi] a - :a", vec![0,0,0,3,3,3,6,6,6]),
             (json!({"transpose_mode":"manual","manual_transpose_points":[{"chord":2,"value":4},{"chord":2,"value":-2},{"chord":7,"value":1}],"show_bpm_changes_as_comments":false,"show_tempo_timing_marks":false}), "Transpose by: 0\n[:1'Tu:o] [Ii]\nTranspose by: 2 (+2)\n:o I a :1 [ry]\nTranspose by: -1 (-3)\na :a", vec![0,0,2,2,7,7]),
             (json!({"transpose_mode":"none","show_out_of_range_text_marks":false,"place_out_of_range_notes":"end","place_shifted_notes":"end","break_lines_how":"automatically"}), "Transpose by: 0\n\n<!-- Tempo: 120 BPM -->\n[uT1o] [iI] - a,\n<!-- 25% faster - BPM changed to 150 -->\nO S ,\n<!-- 46% slower - BPM changed to 80 -->\n[uT] P - p", vec![0,0,0,0,3,3,6,6]),
-            (json!({"transpose_mode":"none","include_out_of_range":false,"sequential_quantizes":true,"classic_chord_order":false,"quantize":0}), "Transpose by: 0\n\n<!-- Tempo: 120 BPM -->\n1-T-o-u-i-I - a,\n<!-- 25% faster - BPM changed to 150 -->\nO S ,\n<!-- 46% slower - BPM changed to 80 -->\nT-u P - p", vec![0,0,0,0,7,7,10,10]),
+            (json!({"transpose_mode":"none","show_out_of_range_text_marks":false,"quantize":0}), "Transpose by: 0\n\n<!-- Tempo: 120 BPM -->\n1-T-o-u-i-I - a,\n<!-- 25% faster - BPM changed to 150 -->\nO S ,\n<!-- 46% slower - BPM changed to 80 -->\nT-u P - p", vec![0,0,0,0,7,7,10,10]),
         ];
         for (options, text, indices) in cases {
             let sheet = generate(&midi, &options).unwrap();
@@ -621,6 +637,74 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn automatic_wrap_never_hides_a_transpose_change() {
+        let sheet = generate(
+            &timed_chords(),
+            &json!({
+                "transpose_mode":"multi", "resilience":0, "break_lines_every":2,
+                "break_lines_how":"automatically", "show_bpm_changes_as_comments":false
+            }),
+        )
+        .unwrap();
+        assert_eq!(transpose_sequence(&sheet.text).unwrap(), [11, -6, -1]);
+        assert_eq!(sheet.line_chord_map, [0, 0, 3, 3, 6, 6]);
+    }
+
+    fn strikes(notes: &[(u64, u8)]) -> Smf {
+        let mut track = Vec::new();
+        for &(tick, pitch) in notes {
+            for (offset, status) in [(0, 0x90), (10, 0x80)] {
+                track.push(Event {
+                    tick: tick + offset,
+                    kind: EventKind::Channel {
+                        status,
+                        data: vec![pitch, 80],
+                    },
+                });
+            }
+        }
+        track.sort_by_key(|e| e.tick);
+        Smf {
+            format: 0,
+            division: 500,
+            tracks: vec![track],
+        }
+    }
+
+    #[test]
+    fn sequential_grouping_and_strike_order_are_independent() {
+        let midi = strikes(&[(0, 40), (0, 38), (25, 36), (50, 40), (75, 43)]);
+        let mut options = json!({"transpose_mode":"none","show_bpm_changes_as_comments":false});
+        assert!(generate(&midi, &options)
+            .unwrap()
+            .text
+            .ends_with("[123]-[35]"));
+        options["sequential_quantizes"] = json!(true);
+        assert!(generate(&midi, &options).unwrap().text.ends_with("[1235]"));
+        options["classic_chord_order"] = json!(false);
+        assert!(generate(&midi, &options).unwrap().text.ends_with("[3215]"));
+    }
+
+    #[test]
+    fn excluding_extended_notes_preserves_source_indices_and_headings() {
+        let midi = strikes(&[(0, 21), (0, 36), (500, 21), (1000, 34), (1500, 108)]);
+        let sheet = generate(
+            &midi,
+            &json!({
+                "transpose_mode":"manual", "manual_transpose_points":[{"chord":1, "value":4}],
+                "include_out_of_range":false, "show_bpm_changes_as_comments":false
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            sheet.text,
+            "Transpose by: 0\n1...\nTranspose by: -4 (-4)\n2"
+        );
+        assert_eq!(sheet.line_chord_map, [0, 0, 1, 2]);
+        assert_eq!(sheet.line_chord_spans[3][0].chord, 2);
     }
 
     #[test]
@@ -682,7 +766,14 @@ mod tests {
             division: 480,
             tracks: vec![track],
         };
-        let groups = chords(&midi, 0.0).unwrap();
+        let groups = chords(
+            &midi,
+            &Options {
+                quantize: 0.0,
+                ..Options::default()
+            },
+        )
+        .unwrap();
         assert_eq!(
             groups.iter().map(|c| c.pitches[0]).collect::<Vec<_>>(),
             [60, 60, 60]

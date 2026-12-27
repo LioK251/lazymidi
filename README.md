@@ -11,11 +11,14 @@
 
 ## Download
 
+[**Get lazymidi 0.2.9**](https://github.com/LioK251/lazymidi/releases/tag/v0.2.9) · [Release notes](docs/releases/0.2.9.md)
+
 | Platform | Packages |
 | --- | --- |
 | **Windows x64** | Installer and portable ZIP. Extract the entire ZIP and keep `_up_` beside `lazymidi.exe`. |
 | **macOS 14+** | Experimental DMGs for Apple Silicon and Intel. |
 | **Linux x64** | Experimental `.deb` and AppImage. |
+| **Chromium extension** | Extract the converter extension ZIP and [load the unpacked folder](extension/README.md). |
 
 Windows builds are unsigned, and macOS builds use ad-hoc signing. The macOS packages include the Wooting Analog SDK. Install the SDK separately on Windows and Linux. [Platform details](#platform-status)
 
@@ -26,7 +29,7 @@ Windows builds are unsigned, and macOS builds use ad-hoc signing. The macOS pack
 | **Play virtual piano** | Choose **MIDI Controller** or **Analog Keyboard** in **Play**. Select the **Visual Pianos · 88 keys** profile and enable **MIDI → QWERTY**. |
 | **Convert audio to MIDI** | Enable **Convert Tab** in **Settings → Modules** and choose **Apply Settings**. For local audio or video, choose **Convert → Local file → Set up audio conversion** once. For YouTube, TikTok or Discord attachments, choose **Convert → Media link → Set up media links**. You can run setup before pasting a link. |
 | **Read or export a sheet** | Open **Library → Import MIDI**, or choose an existing song. **Sheet** opens game keys with PNG export. The floating viewer’s **Piano** view adds staff notation with playback, MusicXML export and printing to PDF. These features work as soon as Converter is enabled. |
-| **Make a piano-roll video** | Open a Library preview, adjust **Appearance**, and choose **Render video** to export a WebM at the song’s original tempo. Add an `.sf2` piano from the **SoundFont** dropdown. |
+| **Make a piano-roll video** | Open a Library preview, adjust **Appearance**, and choose **Render video**. Select MP4 or WebM under **Appearance → Export**. Add an `.sf2` piano from the **SoundFont** dropdown. |
 | **Queue conversions from Chromium** | Load the unpacked extension and keep Converter running. Send YouTube, TikTok or Discord media and follow each job in the popup. Downloadable MuseScore MIDI imports work as soon as Converter is enabled. [Extension setup](extension/README.md) |
 
 The optional **Transposer** sends a transpose sequence to the game. Assign the game’s Up/Down keys and open the floating monitor to use it. The monitor starts automatically when both keys are assigned. Start at 0 or enable in-game detection to verify each change. [Transposer setup](docs/optional-modules.md)
@@ -34,6 +37,29 @@ The optional **Transposer** sends a transpose sequence to the game. Assign the g
 To turn pages while playing, go to **Settings → Modules → Convert Tab → Page Scroll Shortcuts**. Record **Next Page** and optionally **Previous Page**, then choose **Apply Settings**.
 
 Use **Settings → Modules** to manage Convert and Piano actions. Discord presence and its GitHub button have separate switches in Settings. [Module setup](docs/optional-modules.md)
+
+## Sheets and piano practice
+
+Open **Convert → Library** and choose **Sheet**. If the sheet opens in the preview, choose **Float sheet**. Switch between **QWERTY** and **Piano** in the same window. Both show the song name in the title bar and hide the `_lazymidi` suffix. The filename on disk stays unchanged.
+
+### Read and print a piano score
+
+- **Continuous** opens directly on the first staff. Choose **View → Layout → A4 pages** for numbered pages, then **Fit width** or **Fit page**. The viewer remembers your layout.
+- **Tracks & rhythm → Readable** groups nearby chord attacks and simplifies note lengths for reading. Playback keeps the performance timing. Click a measure to seek, or turn on **Follow** to keep the current passage in view.
+- Scroll over the speaker or volume slider to change the volume. Scroll over the sheet to read ahead.
+- **Export** offers MusicXML and **Print / Save PDF**. The printed score includes the title and credit above the music. [Piano viewer guide](docs/optional-modules.md#piano-notation)
+
+### Practice one hand
+
+Use **Left** or **Right** to mute a hand. To correct a note, open the song preview in **Library**, choose **Edit hands**, then click the falling note or select it near the playhead. Choose **Assign left**, **Assign right** or **Use estimate**. The score, playback, Visualizer and video exports share your corrections.
+
+Choose **Edit hands → Export split-hand MIDI** to save a copy with separate hand tracks. **Library → Export** saves the original MIDI.
+
+### Resume a manual transpose
+
+Choose **Manual** on a generated QWERTY sheet or an imported VP text file. Select a range, enter the game transpose and choose **Apply**. Your edits save locally. Reopen the song and select **Manual** to pick up where you left off, even after restarting the app.
+
+Identical files share edits across renames. **Original** keeps your saved edits available. **Reset manual transposes** clears them for that song after confirmation. The source file stays unchanged.
 
 ## Play Visual Pianos
 

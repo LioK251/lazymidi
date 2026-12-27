@@ -344,10 +344,19 @@ pub fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
 }
 pub fn atomic_save<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     let parent = path.parent().ok_or("File has no parent directory.")?;
+    let mut bytes = serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?;
+    if bytes.len() as u64 >= MAX_FILE_BYTES {
+        bytes = serde_json::to_vec(value).map_err(|e| e.to_string())?;
+        if bytes.len() as u64 > MAX_FILE_BYTES {
+            return Err("File exceeds the 1 MiB limit.".into());
+        }
+    }
+    if (bytes.len() as u64) < MAX_FILE_BYTES {
+        bytes.push(b'\n');
+    }
     fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
-    serde_json::to_writer_pretty(&mut temp, value).map_err(|e| e.to_string())?;
-    temp.write_all(b"\n").map_err(|e| e.to_string())?;
+    temp.write_all(&bytes).map_err(|e| e.to_string())?;
     temp.as_file().sync_all().map_err(|e| e.to_string())?;
     if path.exists() {
         // Keep a separate recovery copy before the normal one-backup rotation.
@@ -529,6 +538,39 @@ mod tests {
         );
         assert_eq!(loaded.profile().sustain_hid, Some(43));
     }
+    #[test]
+    fn large_settings_round_trip_or_leave_both_copies_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let mut settings = Settings::default();
+        atomic_save(&path, &settings).unwrap();
+        let mut profile = visual_profile();
+        for i in 0..96 {
+            profile.id = format!("copy-{i}");
+            settings.profiles.push(profile.clone());
+        }
+        settings.validate().unwrap();
+        assert!(serde_json::to_vec_pretty(&settings).unwrap().len() as u64 > MAX_FILE_BYTES);
+        atomic_save(&path, &settings).unwrap();
+        assert_eq!(load_settings(&path), (settings.clone(), None));
+
+        for profile in &mut settings.profiles {
+            for channel in 1..4 {
+                let mut extra = visual_profile().qwerty;
+                for binding in &mut extra {
+                    binding.channel = channel;
+                }
+                profile.qwerty.extend(extra);
+            }
+        }
+        settings.validate().unwrap();
+        let original = fs::read(&path).unwrap();
+        let backup = fs::read(path.with_extension("backup")).unwrap();
+        assert!(atomic_save(&path, &settings).unwrap_err().contains("1 MiB"));
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert_eq!(fs::read(path.with_extension("backup")).unwrap(), backup);
+    }
+
     #[test]
     fn defaults_inverse_and_recovery() {
         let s = Settings::default();

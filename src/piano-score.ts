@@ -1,6 +1,60 @@
-import {VexFlowMeasure} from "opensheetmusicdisplay";
+import {OpenSheetMusicDisplay,VexFlowMeasure} from "opensheetmusicdisplay";
 import type Vex from "vexflow";
 import type {GraphicalMusicSheet,MusicSystem,VexFlowGraphicalNote,VexFlowVoiceEntry} from "opensheetmusicdisplay";
+
+export const pageWidth=Math.round(210*96/25.4);
+export const pageAspect=210/297;
+
+export function createScore(node:HTMLElement,layout:"continuous"|"pages"|"print") {
+  const pages=layout!=="continuous",print=layout==="print";
+  const osmd=new OpenSheetMusicDisplay(node,{backend:"svg",autoResize:false,
+    ...(pages?{pageFormat:"A4_P"}:{drawingParameters:"compact"}),
+    drawCredits:print,drawTitle:print,drawSubtitle:print,drawComposer:false,drawLyricist:false,
+    drawPartNames:false,drawMeasureNumbers:true,drawMeasureNumbersOnlyAtSystemStart:true,
+    drawMetronomeMarks:true,followCursor:false,cursorsOptions:[{type:1,color:"#397c63",alpha:0.18,follow:false}]});
+  const rules=osmd.EngravingRules;
+  rules.AutoGenerateMultipleRestMeasuresFromRestMeasures=false;
+  rules.TupletNumberLimitConsecutiveRepetitions=false;
+  rules.VoiceSpacingMultiplierVexflow=1;
+  if(pages){
+    // One OSMD unit is one staff space. Four spaces measure 7 mm on A4.
+    const margin=15*4/7;
+    rules.PageTopMargin=rules.PageTopMarginNarrow=rules.PageBottomMargin=margin;
+    rules.PageLeftMargin=rules.PageRightMargin=margin;
+  }
+  return osmd;
+}
+
+export function drawPages(osmd:OpenSheetMusicDisplay,node:HTMLElement,title?:string) {
+  node.style.width=pageWidth+"px";
+  osmd.Zoom=pageWidth*7/(40*210);
+  if(title!==undefined){
+    const measure=document.createElement("canvas").getContext("2d")!;
+    measure.font='28px "Times New Roman"';
+    const lines=[""];
+    for(const character of title.replace(/\s+/g," ").trim()){
+      const line=lines.at(-1)!+character;
+      if(measure.measureText(line).width<=pageWidth*180/210){lines[lines.length-1]=line;continue;}
+      const space=line.lastIndexOf(" ");
+      lines[lines.length-1]=space>0?line.slice(0,space):lines.at(-1)!;
+      lines.push(space>0?line.slice(space+1):character);
+    }
+    osmd.EngravingRules.TitleTopDistance+=(lines.length-1)*osmd.EngravingRules.SheetTitleHeight;
+    osmd.Sheet.TitleString=lines.join("\n");osmd.Sheet.SubtitleString="lazymidi";
+  }
+  osmd.render();
+  node.querySelectorAll<SVGSVGElement>("div[id^=osmdCanvasPage] > svg").forEach((svg,index)=>{
+    const number=document.createElementNS(svg.namespaceURI,"text");
+    const {width,height}=svg.viewBox.baseVal;
+    number.setAttribute("x",String(width/2));
+    number.setAttribute("y",String(height-35));
+    number.setAttribute("text-anchor","middle");
+    number.setAttribute("font-size","17");
+    number.setAttribute("fill","black");
+    number.textContent=String(index+1);
+    svg.append(number);
+  });
+}
 
 type EngravedBeam=Vex.Flow.Beam&{postFormatted:boolean;slope:number;y_shift:number;render_options:{beam_width:number;partial_beam_length:number}};
 type EngravedNote=Vex.Flow.StaveNote&{hasFlag():boolean;beam:EngravedBeam|null};
@@ -99,14 +153,16 @@ export function scorePosition(times:number[],time:number):number {
   return Math.max(0,low-1);
 }
 
-export type ScoreLayout={starts:number[];lines:{system:MusicSystem;beats:number[];positions:number[]}[];notes:WeakMap<Element,number>};
+export type ScoreLayout={starts:number[];measures:number[];lines:{system:MusicSystem;page:number;beats:number[];positions:number[]}[];notes:WeakMap<Element,number>};
 
 export function scoreLayout(sheet:GraphicalMusicSheet):ScoreLayout {
   const lines:ScoreLayout["lines"]=[],notes=new WeakMap<Element,number>();
-  for(const page of sheet.MusicPages)for(const system of page.MusicSystems){
+  const bars=new Set<number>();
+  for(const [index,page] of sheet.MusicPages.entries())for(const system of page.MusicSystems){
     const measures=system.GraphicalMeasures.flat().filter(Boolean);
     const first=measures[0],last=measures.at(-1);
     if(!first||!last)continue;
+    for(const measure of measures)bars.add(measure.parentSourceMeasure.AbsoluteTimestamp.RealValue*4);
     const start=first.parentSourceMeasure.AbsoluteTimestamp.RealValue*4;
     const end=(last.parentSourceMeasure.AbsoluteTimestamp.RealValue+last.parentSourceMeasure.Duration.RealValue)*4;
     const columns=new Map<number,number>();
@@ -128,9 +184,22 @@ export function scoreLayout(sheet:GraphicalMusicSheet):ScoreLayout {
     if(!columns.has(start))columns.set(start,startX);
     columns.set(end,Math.max(system.GetRightBorderAbsoluteXPosition(),...columns.values()));
     const beats=[...columns.keys()].sort((a,b)=>a-b);
-    lines.push({system,beats,positions:beats.map(beat=>columns.get(beat)!)});
+    lines.push({system,page:index,beats,positions:beats.map(beat=>columns.get(beat)!)});
   }
-  return {lines,starts:lines.map(line=>line.beats[0]),notes};
+  return {lines,starts:lines.map(line=>line.beats[0]),measures:[...bars].sort((a,b)=>a-b),notes};
+}
+
+// OSMD's point lookup always uses the first SVG. Resolve background clicks on the actual page.
+export function scoreBeatAt(layout:ScoreLayout,page:number,x:number,y:number) {
+  const line=layout.lines.find(line=>{
+    if(line.page!==page)return false;
+    const box=line.system.PositionAndShape;
+    return y>=box.AbsolutePosition.y+box.BorderTop && y<=box.AbsolutePosition.y+box.BorderBottom;
+  });
+  if(!line)return;
+  const i=scorePosition(line.positions,x);
+  const next=i+1;
+  return line.beats[next]!==undefined && x-line.positions[i]>line.positions[next]-x ? line.beats[next] : line.beats[i];
 }
 
 export function scoreCursor(layout:ScoreLayout,beat:number){
@@ -138,5 +207,5 @@ export function scoreCursor(layout:ScoreLayout,beat:number){
   if(!line)return;
   const index=Math.min(scorePosition(line.beats,beat),line.beats.length-2);
   const progress=Math.max(0,Math.min(1,(beat-line.beats[index])/(line.beats[index+1]-line.beats[index])));
-  return {system:line.system,x:line.positions[index]+progress*(line.positions[index+1]-line.positions[index])};
+  return {system:line.system,page:line.page,x:line.positions[index]+progress*(line.positions[index+1]-line.positions[index])};
 }

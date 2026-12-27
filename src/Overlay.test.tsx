@@ -6,11 +6,12 @@ import Overlay from "./Overlay";
 import * as api from "./backend";
 
 let scrollEvent:(event:{payload:number})=>void=()=>{};
+let handsEvent:(event:{payload:{hash:string;revision:number}})=>void=()=>{};
 let sheetEvent:(event:{payload:SheetContent})=>void=()=>{};
 let loadingEvent:(event:{payload:{revision:number;working:boolean;error?:string}})=>void=()=>{};
 vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn(),isTauri:()=>false}));
 vi.mock("./PianoSheet",()=>({default:({content,active=true}:{content:{midi_filename:string};active?:boolean})=><div hidden={!active}>Piano score {content.midi_filename}</div>}));
-vi.mock("@tauri-apps/api/event",()=>({listen:vi.fn(async(name,listener)=>{if(name==="sheet-scroll")scrollEvent=listener;if(name==="sheet-content")sheetEvent=listener;if(name==="sheet-loading")loadingEvent=listener;return()=>{};})}));
+vi.mock("@tauri-apps/api/event",()=>({listen:vi.fn(async(name,listener)=>{if(name==="piano-hands-changed")handsEvent=listener;if(name==="sheet-scroll")scrollEvent=listener;if(name==="sheet-content")sheetEvent=listener;if(name==="sheet-loading")loadingEvent=listener;return()=>{};})}));
 beforeEach(()=>localStorage.clear());
 afterEach(()=>{cleanup();vi.restoreAllMocks();vi.clearAllMocks();});
 
@@ -112,7 +113,7 @@ it("switches formats in the same viewer and rejects an older QWERTY reply",async
   await act(async()=>{sheetEvent({payload:qwerty});});
   expect(screen.getByText("Piano score Song_transkun.mid")).toBeTruthy();
   await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"QWERTY"}));});
-  expect(invoke).toHaveBeenLastCalledWith("generate_sheet",{midiFilename:source.midi_filename,settings:source.settings,expectedRevision:11});
+  expect(invoke).toHaveBeenLastCalledWith("generate_sheet",{midiFilename:source.midi_filename,settings:{...source.settings,regular_grouping:{quantize:35,sequential_quantizes:false}},expectedRevision:11});
   expect(document.querySelector('.window-label')?.textContent).toBe('QWERTY · Song');
   expect(screen.getByLabelText("Piano sheet").textContent).toContain("[etu]");
   expect(pianoNode.isConnected).toBe(true);
@@ -317,7 +318,7 @@ it("regenerates floating modes and commits inline game values with opposite pitc
   let sheet:SheetContent={text:"Transpose by: 3\n[etu]\nr",revision:1,source:{midi_filename:"test.mid",settings:{transpose_mode:"auto",manual_transpose_points:[{chord:0,value:-3}]},line_chord_map:[0,0,2]}};
   vi.mocked(invoke).mockImplementation(async(command,args)=>{
     if(command==="get_sheet")return sheet;
-    if(command==="generate_sheet"){const a=args as {settings:Record<string,unknown>};sheet={...sheet,revision:(sheet.revision??0)+1,source:{...sheet.source!,settings:a.settings}};return sheet;}
+    if(command==="generate_sheet"){const a=args as {settings:Record<string,unknown>};sheet={...sheet,revision:(sheet.revision??0)+1,source:{...sheet.source!,manual_token:"current",settings:a.settings}};return sheet;}
     return {};
   });
   await act(async()=>{render(<Overlay kind="sheet"/>);});
@@ -334,7 +335,7 @@ it("regenerates floating modes and commits inline game values with opposite pitc
   expect(document.activeElement).toBe(field);
   expect(vi.mocked(invoke).mock.calls.filter(([cmd])=>cmd==="generate_sheet")).toHaveLength(2);
   await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Add transpose at chord 2"}));});
-  expect(invoke).toHaveBeenLastCalledWith("generate_sheet",expect.objectContaining({settings:expect.objectContaining({manual_transpose_points:[{chord:0,value:5},{chord:2,value:5}]})}));
+  expect(invoke).toHaveBeenLastCalledWith("generate_sheet",expect.objectContaining({manualEdit:"current",settings:expect.objectContaining({manual_transpose_points:[{chord:0,value:5},{chord:2,value:5}]})}));
 });
 it("keeps the last valid floating sheet and mode on failed regeneration",async()=>{
   vi.mocked(invoke).mockImplementation(async command=>{
@@ -349,7 +350,7 @@ it("keeps the last valid floating sheet and mode on failed regeneration",async()
   expect(screen.getByRole("alert").textContent).toContain("MIDI missing");
 });
 it("removes an explicit manual transpose and lets opacity reach both endpoints",async()=>{
-  let sheet:SheetContent={text:"Transpose by: 0\na\nTranspose by: -3\nb",revision:1,source:{midi_filename:"test.mid",settings:{transpose_mode:"manual",manual_transpose_points:[{chord:2,value:3}]},line_chord_map:[0,0,2,2]}};
+  let sheet:SheetContent={text:"Transpose by: 0\na\nTranspose by: -3\nb",revision:1,source:{midi_filename:"test.mid",manual_token:"current",settings:{transpose_mode:"manual",manual_transpose_points:[{chord:2,value:3}]},line_chord_map:[0,0,2,2]}};
   vi.mocked(invoke).mockImplementation(async(command,args)=>{
     if(command==="get_sheet")return sheet;
     if(command==="generate_sheet"){const a=args as {settings:Record<string,unknown>};sheet={...sheet,text:"Transpose by: 0\na\nb",revision:2,source:{...sheet.source!,settings:a.settings},};return sheet;}
@@ -381,25 +382,26 @@ it("keeps image-sheet zoom and native window options in View",async()=>{
 
 it("applies ranges to an imported text sheet and reports octave changes",async()=>{
   const sheet:SheetContent={text:"1 [2@]",revision:6,sheets_filename:"song.txt",line_chord_spans:[[{chord:0,start:0,end:1},{chord:1,start:2,end:6}]]};
-  vi.mocked(invoke).mockImplementation(async command=>{
+  vi.mocked(invoke).mockImplementation(async(command,args)=>{
     if(command==="get_sheet")return sheet;
-    if(command==="transpose_imported_sheet")return {sheet:{...sheet,text:"Transpose by: 4\n:1 [1!]",revision:7,line_chord_spans:[[],[{chord:0,start:0,end:2},{chord:1,start:3,end:7}]]},folded:1};
+    if(command==="transpose_imported_sheet"&&(args as {action?:string})?.action==="manual")return {sheet:{...sheet,original_text:sheet.text,revision:7},folded:0};
+    if(command==="transpose_imported_sheet")return {sheet:{...sheet,original_text:sheet.text,text:"Transpose by: 4\n:1 [1!]",revision:8,line_chord_spans:[[],[{chord:0,start:0,end:2},{chord:1,start:3,end:7}]]},folded:1};
     return {};
   });
   await act(async()=>{render(<Overlay kind="sheet"/>);});
-  fireEvent.change(screen.getByLabelText("Transpose mode"),{target:{value:"manual"}});
+  await act(async()=>{fireEvent.change(screen.getByLabelText("Transpose mode"),{target:{value:"manual"}});});
   fireEvent.click(screen.getByRole("button",{name:"Chord 1: 1"}));
   fireEvent.click(screen.getByRole("button",{name:"Chord 2: [2@]"}));
   fireEvent.change(screen.getByLabelText("Game transpose"),{target:{value:"4"}});
   await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Apply"}));});
-  expect(invoke).toHaveBeenCalledWith("transpose_imported_sheet",{first:0,last:1,value:4,expectedRevision:6});
+  expect(invoke).toHaveBeenCalledWith("transpose_imported_sheet",{first:0,last:1,value:4,expectedRevision:7});
   expect(screen.getByText("Moved 1 note by octaves to fit the playable range.")).toBeTruthy();
   expect(screen.getByLabelText("Piano sheet").textContent).toBe("Transpose by: 4\n:1 [1!]");
 });
 
 it("applies a bounded MIDI range and clears selection when the displayed revision changes",async()=>{
   const sheet:SheetContent={text:"[12] - 3 4",revision:14,line_chord_spans:[[{chord:0,start:0,end:4},{chord:1,start:7,end:8},{chord:2,start:9,end:10}]],source:{
-    midi_filename:"original.mid",settings:{transpose_mode:"manual",manual_transpose_points:[{chord:0,value:-2}]},line_chord_map:[0],
+    midi_filename:"original.mid",manual_token:"current",settings:{transpose_mode:"manual",manual_transpose_points:[{chord:0,value:-2}]},line_chord_map:[0],
   }};
   vi.mocked(invoke).mockImplementation(async command=>{
     if(command==="get_sheet")return sheet;
@@ -419,6 +421,38 @@ it("applies a bounded MIDI range and clears selection when the displayed revisio
   expect(screen.getByRole("button",{name:"Apply"})).toBeTruthy();
   await act(async()=>sheetEvent({payload:{text:"Other",revision:15}}));
   expect(screen.queryByRole("button",{name:"Apply"})).toBeNull();
+});
+
+it("switches between original and saved VP text and asks before resetting the manual version",async()=>{
+  const ask=vi.spyOn(api,"ask").mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  const initial={text:"1",revision:1,line_chord_spans:[[{chord:0,start:0,end:1}]]};
+  let revision=1;
+  vi.mocked(invoke).mockImplementation(async(command,args)=>{
+    if(command==="get_sheet")return initial;
+    if(command==="transpose_imported_sheet"){
+      const {action,expectedRevision}=args as {action:string;expectedRevision:number};
+      expect(expectedRevision).toBe(revision);
+      return {sheet:{...initial,revision:++revision,original_text:action==="original"?null:"1",text:action==="manual"?"2":"1"},folded:0};
+    }
+    return {};
+  });
+  await act(async()=>{render(<Overlay kind="sheet"/>);});
+  const switchMode=(value:string)=>act(async()=>{fireEvent.change(screen.getByLabelText("Transpose mode"),{target:{value}});});
+  const text=()=>screen.getByLabelText("Piano sheet").textContent;
+  expect(text()).toBe("1");
+  await switchMode("manual");
+  expect(text()).toBe("2");
+  await switchMode("none");
+  expect(text()).toBe("1");
+  await switchMode("manual");
+  const reset=screen.getByRole("button",{name:"Reset manual transposes"});
+  await act(async()=>{fireEvent.click(reset);});
+  expect(text()).toBe("2");
+  await act(async()=>{fireEvent.click(reset);});
+  expect(text()).toBe("1");
+  expect(ask).toHaveBeenCalledTimes(2);
+  expect(screen.getByLabelText<HTMLSelectElement>("Transpose mode").value).toBe("manual");
+  expect(invoke).toHaveBeenCalledWith("transpose_imported_sheet",{action:"reset",expectedRevision:4});
 });
 
 it("keeps transpose key pulses from scrolling a clicked sheet while following",async()=>{
@@ -525,4 +559,23 @@ it("follows matching transpose steps by index and remembers when follow is off",
   first.unmount();
   await act(async()=>{render(<Overlay kind="sheet"/>);});
   expect(screen.getByLabelText<HTMLInputElement>("Follow Transposer").checked).toBe(false);
+});
+
+it("updates only the corrected score, preserving tracks, rhythm and the real file ID",async()=>{
+  vi.spyOn(api,"getState").mockResolvedValue(api.initialState());
+  vi.spyOn(api,"subscribe").mockResolvedValue(()=>{});
+  const name="A melody so beautiful it doesn't feel real_lazymidi.mid";
+  const piano={midi_filename:name,hands:{hash:"song",revision:3},track_ids:["1:2"],rhythm:"fine"};
+  vi.mocked(invoke).mockImplementation(async cmd=>cmd==="get_sheet"?{mode:"piano",revision:7,piano}:
+    {mode:"piano",revision:8,piano:{...piano,hands:{hash:"song",revision:4}}});
+  await act(async()=>{render(<Overlay kind="sheet"/>);});
+  expect(document.querySelector(".window-label")?.textContent).toBe("Piano · A melody so beautiful it doesn't feel real");
+  const notify=(hash:string,revision:number)=>act(async()=>handsEvent({payload:{hash,revision}}));
+  await notify("other",4);
+  await notify("song",3);
+  expect(invoke).not.toHaveBeenCalledWith("generate_sheet",expect.anything());
+  await notify("song",4);
+  await notify("song",4);
+  expect(invoke).toHaveBeenCalledWith("generate_sheet",expect.objectContaining({midiFilename:name,expectedRevision:7,pianoOptions:{track_ids:["1:2"],rhythm:"fine"}}));
+  expect(vi.mocked(invoke).mock.calls.filter(([cmd])=>cmd==="generate_sheet")).toHaveLength(1);
 });

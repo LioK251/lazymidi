@@ -41,4 +41,8 @@ Audio jobs run one at a time outside the musical engine. FFmpeg decodes the firs
 
 On a fresh installation, local-file setup prepares the CPU model. Media-link setup also installs yt-dlp and prepares a JavaScript runtime for sites that need it. Both actions reuse configured components, including custom models. MuseScore links import downloadable MIDI directly. The browser extension pairs with a restricted loopback listener for submissions, MIDI imports and its own job status. Canonical storage checks and bounded byte-range reads constrain media delivery. [Module setup](optional-modules.md#converter) · [Qualification](testing.md)
 
+The Rust piano analyzer assigns hands before filtering the selected tracks. Each correction identifies an original track and note-on event. The browser matches the selected notes by channel, pitch, start and release ticks because Tone can split tracks by program. The score, players and native split export use the same assignments. Split export moves note pairs to named tracks and keeps shared controllers and metadata once at their source ticks.
+
+Manual QWERTY edits and piano assignments use separate local stores keyed by SHA-256 of the original file contents. A sheet generation check protects the shared viewer and exported text from stale writes. MIDI grouping and transpose points have a content token, and piano edits use a revision counter.
+
 Sheets share source/settings and generation revisions between windows. The visualizer retains its iframe/player when hidden, pauses playback/rendering, and caches the selected SoundFont until the app exits. New songs use that player without autoplay; switching fonts replaces its cache. See [optional modules](optional-modules.md) for setup and qualification limits.

@@ -86,20 +86,43 @@ fn lengths() -> Vec<Duration> {
     all.into_values().rev().collect()
 }
 
-fn decompose(start: i32, end: i32, types: &[Duration], mut push: impl FnMut(i32, Duration)) {
+#[derive(Clone, Copy)]
+struct Grid<'a> {
+    types: &'a [Duration],
+    start: i32,
+    pulse: i32,
+}
+
+fn decompose(start: i32, end: i32, grid: Grid, rest: bool, mut push: impl FnMut(i32, Duration)) {
     let mut pos = start;
     while pos < end {
         let remaining = end - pos;
-        let next_beat = DIV - pos.rem_euclid(DIV);
-        // The first mixed straight/triplet span ends on the beat. Keep both grids as simple ties.
-        let cap = if remaining % 3 != 0 && pos % 3 != 0 && next_beat < remaining {
+        let at = pos - grid.start;
+        let next_beat = grid.pulse - at.rem_euclid(grid.pulse);
+        // Show where the beat falls across a syncopation, including dotted beats in 6/8.
+        let cap = if next_beat < remaining && next_beat < grid.pulse {
             next_beat
+        } else if rest && remaining > grid.pulse {
+            if at % (2 * grid.pulse) == 0 && remaining >= 2 * grid.pulse {
+                2 * grid.pulse
+            } else {
+                grid.pulse
+            }
+        } else if at % grid.pulse == 0
+            && remaining > grid.pulse
+            && remaining % grid.pulse != 0
+            && !grid
+                .types
+                .iter()
+                .any(|d| d.units == remaining && !d.triplet)
+        {
+            remaining / grid.pulse * grid.pulse
         } else {
             remaining
         };
-        let exact = types.iter().find(|d| d.units == remaining);
+        let exact = grid.types.iter().find(|d| d.units == cap);
         let candidate = exact.or_else(|| {
-            types
+            grid.types
                 .iter()
                 .find(|d| d.units <= cap && cap - d.units != 1 && (cap % 3 != 0 || !d.triplet))
         });
@@ -142,7 +165,7 @@ fn piece(start: i32, duration: Duration, index: Option<usize>) -> Piece {
     }
 }
 
-fn rest(start: i32, end: i32, whole: bool, hide: bool, types: &[Duration], voice: &mut Vec<Piece>) {
+fn rest(start: i32, end: i32, whole: bool, hide: bool, grid: Grid, voice: &mut Vec<Piece>) {
     if end <= start {
         return;
     }
@@ -162,7 +185,7 @@ fn rest(start: i32, end: i32, whole: bool, hide: bool, types: &[Duration], voice
         p.hide = hide;
         voice.push(p);
     } else {
-        decompose(start, end, types, |pos, length| {
+        decompose(start, end, grid, true, |pos, length| {
             let mut p = piece(pos, length, None);
             p.hide = hide;
             voice.push(p);
@@ -179,18 +202,8 @@ fn pitch_range(pieces: &[Piece], slots: &[Slot]) -> Option<(u8, u8)> {
     Some(notes.fold((first, first), |(lo, hi), n| (lo.min(n), hi.max(n))))
 }
 
-fn notation_marks(
-    voices: &mut [Vec<Piece>],
-    slots: &[Slot],
-    bar_start: i32,
-    meter: (u8, u8),
-    hand: usize,
-) {
-    let pulse = if meter.0 >= 6 && meter.0.is_multiple_of(3) {
-        DIV * 12 / i32::from(meter.1)
-    } else {
-        DIV * 4 / i32::from(meter.1)
-    };
+fn notation_marks(voices: &mut [Vec<Piece>], slots: &[Slot], grid: Grid, hand: usize) {
+    let bar_start = grid.start;
     let mut groups = Vec::new();
     for (v, voice) in voices.iter_mut().enumerate() {
         let mut begin = 0;
@@ -200,20 +213,13 @@ fn notation_marks(
                 continue;
             }
             let at = voice[begin].start - bar_start;
-            let half_bar = meter == (4, 4)
-                && at % (2 * DIV) == 0
-                && begin + 6 <= voice.len()
-                && voice[begin..begin + 6]
-                    .iter()
-                    .all(|p| p.index.is_some() && p.duration.units == DIV / 3);
             let mut end = begin + 1;
-            if half_bar {
-                end = begin + 6;
-            } else if voice[begin].duration.beams > 0 {
+            if voice[begin].duration.beams > 0 {
                 while end < voice.len()
                     && voice[end].index.is_some()
                     && voice[end].duration.beams > 0
-                    && (voice[end].start - bar_start) / pulse == at / pulse
+                    && voice[end].duration.triplet == voice[begin].duration.triplet
+                    && (voice[end].start - bar_start) / grid.pulse == at / grid.pulse
                 {
                     end += 1;
                 }
@@ -274,7 +280,7 @@ fn notation_marks(
             }
             let start = i;
             let first = &voice[start];
-            let pulse = first.duration.units * 3;
+            let pulse = (first.duration.units * 3).min(DIV);
             let next = ((first.start - bar_start) / pulse + 1) * pulse + bar_start;
             i += 1;
             while i < voice.len() && voice[i].duration.triplet && voice[i].start < next {
@@ -292,13 +298,8 @@ fn notation_marks(
     }
 }
 
-fn arrange(
-    spans: &mut [Span],
-    slots: &[Slot],
-    bar_start: i32,
-    bar_end: i32,
-    types: &[Duration],
-) -> Vec<Vec<Piece>> {
+fn arrange(spans: &mut [Span], slots: &[Slot], grid: Grid, bar_end: i32) -> Vec<Vec<Piece>> {
+    let bar_start = grid.start;
     spans.sort_by_key(|s| (s.start, s.end, s.index));
     let mut allocated: Vec<Vec<Span>> = Vec::new();
     for &span in spans.iter() {
@@ -313,7 +314,7 @@ fn arrange(
     }
     if allocated.is_empty() {
         let mut voice = Vec::new();
-        rest(bar_start, bar_end, true, false, types, &mut voice);
+        rest(bar_start, bar_end, true, false, grid, &mut voice);
         return vec![voice];
     }
     allocated
@@ -326,9 +327,9 @@ fn arrange(
                 let covered = v != 0
                     || allocated.len() > 1
                         && spans.iter().any(|s| s.start <= pos && s.end >= span.start);
-                rest(pos, span.start, false, covered, types, &mut out);
+                rest(pos, span.start, false, covered, grid, &mut out);
                 let slot = &slots[span.index];
-                decompose(span.start, span.end, types, |start, duration| {
+                decompose(span.start, span.end, grid, false, |start, duration| {
                     let mut p = piece(start, duration, Some(span.index));
                     p.tied_in = start > slot.start;
                     p.tied_out = p.end() < slot.end;
@@ -338,7 +339,7 @@ fn arrange(
             }
             let covered = v != 0
                 || allocated.len() > 1 && spans.iter().any(|s| s.start <= pos && s.end >= bar_end);
-            rest(pos, bar_end, false, covered, types, &mut out);
+            rest(pos, bar_end, false, covered, grid, &mut out);
             out
         })
         .collect()
@@ -388,8 +389,15 @@ pub(super) fn bars(
             }
         }
         for (spans, b) in spans.iter_mut().zip(&mut bars) {
-            let mut voices = arrange(spans, slots, b.start, b.end, &types);
-            notation_marks(&mut voices, slots, b.start, b.meter, hand);
+            let compound = b.meter.0 >= 6 && b.meter.0.is_multiple_of(3) && b.meter.1 >= 8;
+            let pulse = DIV * if compound { 12 } else { 4 } / i32::from(b.meter.1);
+            let grid = Grid {
+                types: &types,
+                start: b.start,
+                pulse,
+            };
+            let mut voices = arrange(spans, slots, grid, b.end);
+            notation_marks(&mut voices, slots, grid, hand);
             b.hands[hand] = voices;
         }
     }

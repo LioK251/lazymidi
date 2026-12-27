@@ -430,11 +430,18 @@ impl NativeOutput {
         }
     }
 }
+const VIRTUAL_OUTPUT: &str = "virtual:lazymidi";
+
+fn output_present(ports: &[Device], id: &str) -> bool {
+    // The app creates this port itself, so it never appears in discovery results.
+    (cfg!(unix) && id == VIRTUAL_OUTPUT) || ports.iter().any(|p| p.id == id)
+}
+
 fn open_output(id: Option<&str>) -> Result<NativeOutput> {
     if let Some(id) = id {
         let midi = midir::MidiOutput::new("lazymidi output").map_err(|e| e.to_string())?;
         #[cfg(unix)]
-        if id == "virtual:lazymidi" {
+        if id == VIRTUAL_OUTPUT {
             use midir::os::unix::VirtualOutput;
             return midi
                 .create_virtual("lazymidi Output")
@@ -925,6 +932,17 @@ fn analog_worker(
     }
 }
 
+fn update_live_notes(notes: &mut HashSet<(Source, u8, u8)>, source: Source, event: MidiEvent) {
+    let key = (source, event.channel(), event.data1);
+    if event.kind() == 0x90 {
+        notes.insert(key);
+    } else if event.kind() == 0x80 {
+        notes.remove(&key);
+    } else if event.releases_channel() {
+        notes.retain(|&(s, c, _)| s != source || c != event.channel());
+    }
+}
+
 fn run(
     commands: Receiver<Request>,
     shared: Arc<RwLock<Snapshot>>,
@@ -1027,6 +1045,7 @@ fn run(
     macro_rules! flush {
         () => {
             input_barrier = Instant::now();
+            live_notes.clear();
             engine.flush();
             keyboard.flush();
             for out in outputs.values() {
@@ -1228,11 +1247,11 @@ fn run(
                     }
                 },
                 SystemMessage::Devices{inputs,outputs:ports}=>{
-                    for (id,output) in &outputs {let was=state.outputs.iter().any(|p|&p.id==id);let present=ports.iter().any(|p|&p.id==id);
+                    for (id,output) in &outputs {let was=output_present(&state.outputs,id);let present=output_present(&ports,id);
                         if was&&!present {output.flush();fault.store(true,Ordering::Release);}
                         if !was&&present {let _=output.control.send(OutputControl::Reconnect);}
                     }
-                    state.inputs=inputs;state.outputs=ports;#[cfg(unix)]state.outputs.push(Device{id:"virtual:lazymidi".into(),name:"Create lazymidi virtual output".into()});},
+                    state.inputs=inputs;state.outputs=ports;#[cfg(unix)]state.outputs.push(Device{id:VIRTUAL_OUTPUT.into(),name:"Create lazymidi virtual output".into()});},
                 SystemMessage::MidiConnection{device,error}=>{if state.midi_connected.is_some(){live_notes.retain(|(s,_,_)|*s!=Source::Midi);dispatch!(engine.flush_source(Source::Midi));disarm!();}state.midi_connected=device;if let Some(e)=error{state.error=Some(e);}},
                 SystemMessage::AnalogStatus{request,devices,selected,version,error,enabled}=>if request==analog_request{live_notes.retain(|(s,_,_)|*s!=Source::Analog);dispatch!(engine.flush_source(Source::Analog));analog.reset();state.analog_devices=devices;state.analog_connected=selected;state.sdk_version=version;let start_output=waiting_for_analog.take()==Some(request) && state.qwerty_pending;
                     state.analog_enabled=enabled;state.analog_pending=false;
@@ -1244,10 +1263,10 @@ fn run(
             }},
             recv(input_rx)->message=>if let Ok(message)=message{
                 rate+=1;if rate>20000{if rate==20001{fault.store(true,Ordering::Release);}}else{match message {
-                    InputMessage::Midi{source,event,generation,received}=>if received>=input_barrier&&generation==midi_generation.load(Ordering::Acquire)&&(state.settings.input_mode==crate::config::InputMode::Midi||state.settings.both_inputs){state.last_event=Some(event);state.received+=1;if event.kind()==0x90{live_notes.insert((source,event.channel(),event.data1));}else if event.kind()==0x80{live_notes.remove(&(source,event.channel(),event.data1));}
+                    InputMessage::Midi{source,event,generation,received}=>if received>=input_barrier&&generation==midi_generation.load(Ordering::Acquire)&&(state.settings.input_mode==crate::config::InputMode::Midi||state.settings.both_inputs){state.last_event=Some(event);state.received+=1;update_live_notes(&mut live_notes,source,event);
                     if let Some(metrics)=&latency{metrics.record(Stage::MidiQueue,received.elapsed());}event_origin=Some((source,received));
                     if !state.settings.profile().routes.iter().any(|r|r.source==source&&matches!(r.destination,Destination::Recorder(_))){sequencer.record(event,received);}dispatch!(engine.process(source,event,state.settings.profile(),state.qwerty_enabled,state.paused||received<qwerty_barrier));},
-                    InputMessage::Analog{values,generation,received,sample_started}=>if received>=input_barrier&&state.analog_enabled&&generation==analog_generation.load(Ordering::Acquire){if let Some(metrics)=&latency{metrics.record(Stage::AnalogQueue,received.elapsed());}event_origin=Some((Source::Analog,sample_started));for event in analog.process_with_revision(&values,&state.settings.profile().analog,Some(state.revision),state.settings.aftertouch,received){let source=Source::Analog;state.last_event=Some(event);state.received+=1;if event.kind()==0x90{live_notes.insert((source,event.channel(),event.data1));}else if event.kind()==0x80{live_notes.remove(&(source,event.channel(),event.data1));}
+                    InputMessage::Analog{values,generation,received,sample_started}=>if received>=input_barrier&&state.analog_enabled&&generation==analog_generation.load(Ordering::Acquire){if let Some(metrics)=&latency{metrics.record(Stage::AnalogQueue,received.elapsed());}event_origin=Some((Source::Analog,sample_started));for event in analog.process_with_revision(&values,&state.settings.profile().analog,Some(state.revision),state.settings.aftertouch,received){let source=Source::Analog;state.last_event=Some(event);state.received+=1;update_live_notes(&mut live_notes,source,event);
                     if !state.settings.profile().routes.iter().any(|r|r.source==Source::Analog&&matches!(r.destination,Destination::Recorder(_))){sequencer.record(event,received);}dispatch!(engine.process(Source::Analog,event,state.settings.profile(),state.qwerty_enabled,state.paused||received<qwerty_barrier));}},
                 }}
             },
@@ -1358,6 +1377,33 @@ fn disarm_keyboard(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn virtual_output_does_not_disappear_on_device_refresh() {
+        let ports = [Device {
+            id: "out".into(),
+            name: "Piano".into(),
+        }];
+        assert_eq!(output_present(&[], VIRTUAL_OUTPUT), cfg!(unix));
+        assert_eq!(output_present(&ports, VIRTUAL_OUTPUT), cfg!(unix));
+        assert!(output_present(&ports, "out"));
+        assert!(!output_present(&[], "out"));
+    }
+
+    #[test]
+    fn channel_resets_only_clear_matching_live_notes() {
+        for cc in [120, 123] {
+            let mut notes = HashSet::new();
+            for (source, channel) in [(Source::Midi, 0), (Source::Midi, 1), (Source::Analog, 0)] {
+                update_live_notes(&mut notes, source, MidiEvent::note_on(channel, 60, 100));
+            }
+            update_live_notes(&mut notes, Source::Midi, MidiEvent::cc(0, cc, 0));
+            assert_eq!(
+                notes,
+                HashSet::from([(Source::Midi, 1, 60), (Source::Analog, 0, 60)])
+            );
+        }
+    }
+
     #[test]
     fn implicit_analog_respects_other_sources() {
         let mut state = Snapshot::new(crate::config::Settings::default(), None);

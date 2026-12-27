@@ -36,6 +36,7 @@ vi.mock("opensheetmusicdisplay",()=>{
   return {Fraction,PointF2D:class{constructor(public x:number,public y:number){}},GraphicalMeasure:class{},
     VexFlowMeasure:class{finalizeTuplets(){}},OpenSheetMusicDisplay:class {
     ready=false;Zoom=1;
+    Sheet={TitleString:"",SubtitleString:""};
     cursor={show:vi.fn(),cursorElement:document.createElement("img")};
     EngravingRules={PageLeftMargin:5,PageRightMargin:5,SystemLeftMargin:0,SystemRightMargin:0};
     GraphicSheet={MeasureList:[[{minimumStaffEntriesWidth:30,beginInstructionsWidth:10,endInstructionsWidth:1}]],
@@ -43,16 +44,30 @@ vi.mock("opensheetmusicdisplay",()=>{
       domToSvg:vi.fn(point=>point),svgToOsmd:vi.fn(point=>point),
       GetNearestNote:vi.fn(),tryGetTimeStampFromPosition:vi.fn(()=>new Fraction(3,8)),GetNearestObject:vi.fn()};
     render=vi.fn();clear=vi.fn();
-    constructor(element:HTMLElement){instances.push(this);
+    constructor(element:HTMLElement,public options:{pageFormat?:string}){instances.push(this);
       if(fault.sparse)this.GraphicSheet.MeasureList.push([undefined as any,undefined as any]);
+      if(options.pageFormat)this.GraphicSheet.MusicPages=systems.map(system=>({MusicSystems:[system]}));
       this.render.mockImplementation(()=>{
       this.cursor.cursorElement=document.createElement("img");
       this.cursor.cursorElement.width=30*this.Zoom;
-      const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
-      for(const system of systems)for(const entry of system.GraphicalMeasures[0][0].staffEntries){
-        svg.append(entry.graphicalVoiceEntries[0].notes[0].getSVGGElement());
+      element.replaceChildren();
+      for(const [i,page] of this.GraphicSheet.MusicPages.entries()){
+        const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+        for(const system of page.MusicSystems)for(const entry of system.GraphicalMeasures[0][0].staffEntries){
+          svg.append(entry.graphicalVoiceEntries[0].notes[0].getSVGGElement());
+        }
+        if(options.pageFormat){
+          const wrap=document.createElement("div");
+          wrap.id="osmdCanvasPage"+(i+1);
+          wrap.getBoundingClientRect=()=>{
+            const width=parseFloat(element.style.width),height=width*297/210;
+            return new DOMRect(12,12+i*(height+16)-element.parentElement!.scrollTop,width,height);
+          };
+          svg.setAttribute("viewBox","0 0 1200 1697");
+          wrap.append(svg);element.append(wrap);
+        }else element.append(svg);
       }
-      element.replaceChildren(svg,this.cursor.cursorElement);
+      element.append(this.cursor.cursorElement);
       if(fault.render)throw new Error('Layout failed');
     });}
     async load(){this.ready=true;}
@@ -60,6 +75,7 @@ vi.mock("opensheetmusicdisplay",()=>{
   }};
 });
 beforeEach(()=>{
+  localStorage.setItem("lazymidi.piano-view.v1",JSON.stringify({pages:false,zoom:1}));
   instances.length=0;
   fault.render=false;fault.sparse=false;vi.mocked(emit).mockClear();
   vi.stubGlobal("ResizeObserver",class{observe(){}disconnect(){}});
@@ -73,13 +89,72 @@ function content():PianoContent {
   return {midi_filename:"Test.mid",musicxml:"<score-partwise/>",midi_base64:btoa(String.fromCharCode(...midi.toArray())),
     tracks:[{id:"1:0",name:"Piano",piano:true},{id:"2:1",name:"Strings",piano:false}],track_ids:["1:0"],split:60,rhythm:"normal",qwerty_settings:{}};
 }
-const callbacks=()=>({onOpen:vi.fn(),onZoom:vi.fn(),onGenerate:vi.fn(),onError:vi.fn()});
+const callbacks=()=>({onOpen:vi.fn(),onGenerate:vi.fn(),onError:vi.fn()});
 const cursorBeat=(osmd:any)=>(parseFloat(osmd.cursor.cursorElement.style.transform.slice(12))+6)/(100*osmd.Zoom)-1;
 const scorePaper=()=>screen.getByLabelText('Piano notation').querySelector('.piano-score-paper')!;
 
+it("defaults to the continuous score without the export title or credit",async()=>{
+  localStorage.removeItem("lazymidi.piano-view.v1");
+  await act(async()=>{render(<PianoSheet content={content()} revision={1} busy={false} viewOptions={null} {...callbacks()}/>);});
+  expect(instances[0].options).toMatchObject({drawingParameters:"compact",drawCredits:false,drawTitle:false,drawSubtitle:false});
+  expect(screen.queryByLabelText("Next page")).toBeNull();
+});
+
+it("fits A4 pages without re-engraving, seeks on the clicked page and remembers the reading position",async()=>{
+  localStorage.setItem("lazymidi.piano-view.v1",JSON.stringify({pages:true,zoom:"width"}));
+  localStorage.setItem("lazymidi.sheet-view.v1",'{"zoom":2}');
+  vi.spyOn(HTMLCanvasElement.prototype,"getContext").mockReturnValue({measureText:()=>({width:40})} as unknown as CanvasRenderingContext2D);
+  vi.spyOn(HTMLElement.prototype,"clientWidth","get").mockReturnValue(624);
+  vi.spyOn(HTMLElement.prototype,"clientHeight","get").mockReturnValue(424);
+  await act(async()=>{render(<PianoSheet content={content()} revision={5} busy={false} viewOptions={null} {...callbacks()}/>);});
+  const panel=screen.getByLabelText("Piano notation"),paper=scorePaper() as HTMLElement;
+  const player=(screen.getByTitle("Piano playback") as HTMLIFrameElement).contentWindow!;
+  const post=vi.spyOn(player,"postMessage");
+  expect(instances[0].options).toMatchObject({pageFormat:"A4_P",drawTitle:false,drawSubtitle:false,drawMeasureNumbersOnlyAtSystemStart:true});
+  expect(instances[0].EngravingRules.PageLeftMargin*7/4).toBeCloseTo(15);
+  expect(paper.style.width).toBe("600px");
+  expect(screen.getByText("Page 1 / 3")).toBeTruthy();
+  fireEvent.click(screen.getByLabelText("Next page"));
+  expect(screen.getByText("Page 2 / 3")).toBeTruthy();
+  expect(screen.getByText("Measure 2")).toBeTruthy();
+  const svg=paper.querySelector("#osmdCanvasPage2 > svg")!;
+  expect(svg.querySelector("text")!.textContent).toBe("2");
+  fireEvent.click(svg,{clientX:112,clientY:137});
+  expect(post).toHaveBeenLastCalledWith({type:"converter-seek",revision:5,time:4.5},location.origin);
+  expect(instances[0].cursor.cursorElement.parentElement).toBe(svg.parentElement);
+  fireEvent.click(screen.getByText("View"));
+  fireEvent.click(screen.getByText("Fit page"));
+  expect(paper.style.width).toBe("282px");
+  expect(instances[0].render).toHaveBeenCalledOnce();
+  expect(screen.getByText("Page 2 / 3")).toBeTruthy();
+  expect(panel.scrollTop).toBeCloseTo(282*297/210+16);
+  fireEvent.keyDown(panel,{key:"PageDown"});
+  expect(screen.getByText("Page 3 / 3")).toBeTruthy();
+  expect(localStorage.getItem("lazymidi.sheet-view.v1")).toBe('{"zoom":2}');
+  expect(JSON.parse(localStorage.getItem("lazymidi.piano-view.v1")!)).toEqual({pages:true,zoom:"page"});
+});
+
+it("restores playback only after the edited hand assignment has loaded",async()=>{
+  const score={...content(),hands:{hash:"same",revision:0}};
+  const props={content:score,revision:1,busy:false,viewOptions:null,...callbacks()};
+  const view=render(<PianoSheet {...props}/>);await act(async()=>{});
+  const player=(screen.getByTitle("Piano playback") as HTMLIFrameElement).contentWindow!;
+  const post=vi.spyOn(player,"postMessage");
+  const message=(data:object)=>fireEvent(window,new MessageEvent("message",{source:player,origin:location.origin,data}));
+  message({type:"converter-playback",revision:1,time:1.5});
+  const hands={...score.hands,revision:1};
+  await act(async()=>{view.rerender(<PianoSheet {...props} content={{...score,hands}} revision={2}/>);});
+  expect(post).toHaveBeenCalledWith(expect.objectContaining({type:"converter-visualize",revision:2,hands}),location.origin);
+  message({type:"converter-playback",revision:2,time:0});
+  message({type:"converter-visualizer-ready",revision:1,loaded:true});
+  expect(post).not.toHaveBeenCalledWith(expect.objectContaining({type:"converter-seek"}),location.origin);
+  message({type:"converter-visualizer-ready",revision:2,loaded:true});
+  expect(post).toHaveBeenLastCalledWith({type:"converter-seek",revision:2,time:1.5},location.origin);
+});
+
 it('renders scores with missing measure slots and keeps silent piano bars expanded',async()=>{
   fault.sparse=true;
-  await act(async()=>{render(<PianoSheet content={content()} revision={1} zoom={1} busy={false} viewOptions={null} {...callbacks()}/>);});
+  await act(async()=>{render(<PianoSheet content={content()} revision={1} busy={false} viewOptions={null} {...callbacks()}/>);});
   expect(screen.queryByRole('alert')).toBeNull();
   expect(instances[0].EngravingRules.AutoGenerateMultipleRestMeasuresFromRestMeasures).toBe(false);
   expect(emit).toHaveBeenCalledWith('piano-sheet-ready',{revision:1,loaded:true});
@@ -87,21 +162,21 @@ it('renders scores with missing measure slots and keeps silent piano bars expand
 
 it('reports a failed layout even with partial SVG and clears the error after a successful redraw',async()=>{
   fault.render=true;
-  const props={content:content(),revision:1,zoom:1,busy:false,viewOptions:null,...callbacks()};
+  const props={content:content(),revision:1,busy:false,viewOptions:null,...callbacks()};
   const view=render(<PianoSheet {...props}/>);await act(async()=>{});
   expect(scorePaper().querySelector('svg')).toBeTruthy();
   expect(screen.getByRole('alert').textContent).toContain('Layout failed');
   expect(emit).toHaveBeenCalledWith('piano-sheet-ready',{revision:1,loaded:false});
   expect(emit).not.toHaveBeenCalledWith('piano-sheet-ready',{revision:1,loaded:true});
   fault.render=false;
-  view.rerender(<PianoSheet {...props} zoom={1.2}/>);await act(async()=>{});
+  fireEvent.change(screen.getByLabelText("Sheet zoom"),{target:{value:"1.2"}});await act(async()=>{});
   expect(screen.queryByRole('alert')).toBeNull();
   expect(emit).toHaveBeenLastCalledWith('piano-sheet-ready',{revision:1,loaded:true});
 });
 
 it('exports the displayed revision and prints its score with the clean song title',async()=>{
   const score={...content(),midi_filename:'A & B_transkun.mid'};
-  await act(async()=>{render(<PianoSheet content={score} revision={9} zoom={1} busy={false} viewOptions={null} {...callbacks()}/>);});
+  await act(async()=>{render(<PianoSheet content={score} revision={9} busy={false} viewOptions={null} {...callbacks()}/>);});
   expect(document.querySelector('.piano-score-title')).toBeNull();
   fireEvent.click(screen.getByText('Export'));
   await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'Export MusicXML'}));});
@@ -111,7 +186,7 @@ it('exports the displayed revision and prints its score with the clean song titl
 });
 
 it.each([false,true])('waits for playback to become silent before exporting (print=%s)',async print=>{
-  await act(async()=>{render(<PianoSheet content={content()} revision={9} zoom={1} busy={false} viewOptions={null} {...callbacks()}/>);});
+  await act(async()=>{render(<PianoSheet content={content()} revision={9} busy={false} viewOptions={null} {...callbacks()}/>);});
   const player=(screen.getByTitle('Piano playback') as HTMLIFrameElement).contentWindow!;
   let silence:()=>void=()=>{};
   const paused=new Promise<void>(resolve=>{silence=resolve;});
@@ -130,7 +205,7 @@ it.each([false,true])('waits for playback to become silent before exporting (pri
 
 it('reports an audio pause failure before exporting and allows a retry',async()=>{
   const cb=callbacks();
-  await act(async()=>{render(<PianoSheet content={content()} revision={9} zoom={1} busy={false} viewOptions={null} {...cb}/>);});
+  await act(async()=>{render(<PianoSheet content={content()} revision={9} busy={false} viewOptions={null} {...cb}/>);});
   const player=(screen.getByTitle('Piano playback') as HTMLIFrameElement).contentWindow!;
   const pause=vi.fn().mockRejectedValueOnce(new Error('Audio could not pause')).mockResolvedValue(undefined);
   Object.assign(player,{pausePianoPlayback:pause});
@@ -145,7 +220,7 @@ it('reports an audio pause failure before exporting and allows a retry',async()=
 });
 
 it("uses MIDI tempo changes for the cursor and handles backward seeks without redrawing the score",async()=>{
-  await act(async()=>{render(<PianoSheet content={content()} revision={7} zoom={1} busy={false} viewOptions={null} {...callbacks()}/>);});
+  await act(async()=>{render(<PianoSheet content={content()} revision={7} busy={false} viewOptions={null} {...callbacks()}/>);});
   const frame=screen.getByTitle("Piano playback") as HTMLIFrameElement,osmd=instances[0];
   expect(emit).toHaveBeenCalledWith("piano-sheet-ready",{revision:7,loaded:true});
   const renders=osmd.render.mock.calls.length;
@@ -163,7 +238,7 @@ it("uses MIDI tempo changes for the cursor and handles backward seeks without re
 });
 
 it("allows manual reading and explicitly restoring Follow",async()=>{
-  await act(async()=>{render(<PianoSheet content={content()} revision={1} zoom={1} busy={false} viewOptions={null} {...callbacks()}/>);});
+  await act(async()=>{render(<PianoSheet content={content()} revision={1} busy={false} viewOptions={null} {...callbacks()}/>);});
   const follow=screen.getByLabelText("Follow") as HTMLInputElement;
   expect(follow.checked).toBe(true);
   fireEvent.wheel(screen.getByLabelText("Piano notation"));expect(follow.checked).toBe(false);
@@ -172,7 +247,7 @@ it("allows manual reading and explicitly restoring Follow",async()=>{
 });
 
 it("keeps the whole playing grand staff visible and leaves manual scrolling alone",async()=>{
-  await act(async()=>{render(<PianoSheet content={content()} revision={1} zoom={1} busy={false} viewOptions={null} {...callbacks()}/>);});
+  await act(async()=>{render(<PianoSheet content={content()} revision={1} busy={false} viewOptions={null} {...callbacks()}/>);});
   const scroller=screen.getByLabelText('Piano notation'),marker=instances[0].cursor.cursorElement;
   const frame=screen.getByTitle('Piano playback') as HTMLIFrameElement;
   let top=480;
@@ -191,7 +266,7 @@ it("keeps the whole playing grand staff visible and leaves manual scrolling alon
 });
 
 it("seeks clicked notation through the performance clock and ignores clicks during regeneration",async()=>{
-  const props={content:{...content(),timing:[{beat:0,time:4},{beat:1,time:4.6},{beat:2,time:5.3}]},revision:7,zoom:1,busy:false,viewOptions:null,...callbacks()};
+  const props={content:{...content(),timing:[{beat:0,time:4},{beat:1,time:4.6},{beat:2,time:5.3}]},revision:7,busy:false,viewOptions:null,...callbacks()};
   const view=render(<PianoSheet {...props}/>);await act(async()=>{});
   const frame=screen.getByTitle('Piano playback') as HTMLIFrameElement;
   const post=vi.spyOn(frame.contentWindow!,'postMessage');
@@ -211,7 +286,7 @@ it("seeks clicked notation through the performance clock and ignores clicks duri
 });
 
 it("moves the marker between note onsets, changes lines immediately, and retains its position after zoom",async()=>{
-  const props={content:content(),revision:1,zoom:1,busy:false,viewOptions:null,...callbacks()};
+  const props={content:content(),revision:1,busy:false,viewOptions:null,...callbacks()};
   const view=render(<PianoSheet {...props}/>);await act(async()=>{});
   const frame=screen.getByTitle("Piano playback") as HTMLIFrameElement;
   const osmd=instances[0];let marker=osmd.cursor.cursorElement;
@@ -219,7 +294,7 @@ it("moves the marker between note onsets, changes lines immediately, and retains
   seek(.1);const first=marker.style.transform;
   seek(.15);expect(marker.style.transform).not.toBe(first);
   seek(3.5);expect(marker.style.transform).toBe("translate3d(74px, 200px, 0)");
-  view.rerender(<PianoSheet {...props} zoom={2}/>);
+  fireEvent.change(screen.getByLabelText("Sheet zoom"),{target:{value:"2"}});
   marker=osmd.cursor.cursorElement;
   expect(marker.style.transform).toBe("translate3d(154px, 400px, 0)");
   expect(marker.classList.contains('piano-score-cursor')).toBe(true);
@@ -229,13 +304,14 @@ it("moves the marker between note onsets, changes lines immediately, and retains
 });
 
 it("preserves the engraver's minimum measure width when the score is zoomed in",async()=>{
-  await act(async()=>{render(<PianoSheet content={content()} revision={1} zoom={2} busy={false} viewOptions={null} {...callbacks()}/>);});
+  localStorage.setItem("lazymidi.piano-view.v1",JSON.stringify({pages:false,zoom:2}));
+  await act(async()=>{render(<PianoSheet content={content()} revision={1} busy={false} viewOptions={null} {...callbacks()}/>);});
   expect((document.querySelector('.piano-score-paper') as HTMLElement).style.minWidth).toBe('816px');
 });
 
 it("follows original performance times when the written beat grid is estimated",async()=>{
   const score={...content(),timing:[{beat:0,time:4},{beat:1,time:4.6},{beat:2,time:5.3}]};
-  await act(async()=>{render(<PianoSheet content={score} revision={1} zoom={1} busy={false} viewOptions={null} {...callbacks()}/>);});
+  await act(async()=>{render(<PianoSheet content={score} revision={1} busy={false} viewOptions={null} {...callbacks()}/>);});
   const frame=screen.getByTitle("Piano playback") as HTMLIFrameElement;
   const seek=(time:number)=>fireEvent(window,new MessageEvent("message",{origin:location.origin,source:frame.contentWindow,data:{type:"converter-playback",revision:1,time}}));
   const scoreBeat=()=>cursorBeat(instances[0]);
@@ -247,7 +323,7 @@ it("follows original performance times when the written beat grid is estimated",
 });
 
 it("uses the replacement score's clock without retaining the previous song's timing",async()=>{
-  const props={content:content(),revision:1,zoom:1,busy:false,viewOptions:null,...callbacks()};
+  const props={content:content(),revision:1,busy:false,viewOptions:null,...callbacks()};
   const view=render(<PianoSheet {...props}/>);await act(async()=>{});
   const replacement={...content(),timing:[{beat:0,time:4},{beat:1,time:5}]};
   view.rerender(<PianoSheet {...props} content={replacement} revision={2}/>);await act(async()=>{});
@@ -257,7 +333,7 @@ it("uses the replacement score's clock without retaining the previous song's tim
 });
 
 it("pauses playback during regeneration and before the viewer unmounts",async()=>{
-  const props={content:content(),revision:1,zoom:1,viewOptions:null,...callbacks()};
+  const props={content:content(),revision:1,viewOptions:null,...callbacks()};
   const view=render(<PianoSheet {...props} busy={false}/>);
   await act(async()=>{});
   const frame=screen.getByTitle("Piano playback") as HTMLIFrameElement,player=frame.contentWindow!;
@@ -276,7 +352,7 @@ it("pauses playback during regeneration and before the viewer unmounts",async()=
 
 it("validates track and staff choices before regenerating",async()=>{
   const cb=callbacks();
-  await act(async()=>{render(<PianoSheet content={content()} revision={1} zoom={1} busy={false} viewOptions={null} {...cb}/>);});
+  await act(async()=>{render(<PianoSheet content={content()} revision={1} busy={false} viewOptions={null} {...cb}/>);});
   fireEvent.click(screen.getByText("Tracks & rhythm"));
   const apply=screen.getByRole("button",{name:"Apply to score"}) as HTMLButtonElement;
   fireEvent.click(screen.getByLabelText("Piano"));expect(apply.disabled).toBe(true);

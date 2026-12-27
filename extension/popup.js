@@ -6,6 +6,24 @@ let timer;
 let closed = false;
 window.addEventListener('pagehide', () => { closed = true; clearTimeout(timer); });
 
+function displayName(name) {
+  return name.replace(/(?:_(?:transkun|lazymidi))+(?=(?:_\d+)?(?:_sheets|_hands)?(?:_import_[a-f0-9]{12})?\s*(?:\.(?:mid|midi|txt))?$)/i, '');
+}
+
+function showJob({status, cancel}, data) {
+  switch (data?.status) {
+    case 'queued': status.textContent = 'Queued'; break;
+    case 'processing': status.textContent = data.progress || 'Processing'; break;
+    case 'completed': status.textContent = data.midi_name ? displayName(data.midi_name) : 'Added to Library'; break;
+    case 'cancelled': status.textContent = 'Cancelled'; break;
+    default: status.textContent = data?.error || 'Could not check conversion.';
+  }
+  const active = data?.status === 'queued' || data?.status === 'processing';
+  cancel.hidden = !active;
+  cancel.disabled = ['completed', 'cancelled', 'error'].includes(data?.status);
+  return active;
+}
+
 function jobRow({id, title}) {
   if (rows.has(id)) return rows.get(id);
   const item = document.createElement('li');
@@ -13,10 +31,10 @@ function jobRow({id, title}) {
   const label = document.createElement('strong');
   const status = document.createElement('p');
   const cancel = document.createElement('button');
-  label.textContent = title;
+  label.textContent = displayName(title);
   cancel.type = 'button';
   cancel.textContent = 'Cancel';
-  cancel.setAttribute('aria-label', `Cancel ${title}`);
+  cancel.setAttribute('aria-label', `Cancel ${label.textContent}`);
   cancel.hidden = true;
   const row = {item, status, cancel};
   cancel.addEventListener('click', async () => {
@@ -24,8 +42,7 @@ function jobRow({id, title}) {
     try {
       const result = await chrome.runtime.sendMessage({action:'convertStop', taskId:id});
       if (!result?.success) throw new Error(result?.error || 'Could not cancel conversion.');
-      status.textContent = 'Cancelled';
-      cancel.hidden = true;
+      showJob(row, result.data);
     } catch (error) {
       jobError.textContent = error.message;
       cancel.disabled = false;
@@ -39,7 +56,9 @@ function jobRow({id, title}) {
 }
 
 async function updateJob(job, connected) {
-  const {status, cancel} = jobRow(job);
+  const row = jobRow(job);
+  const {status, cancel} = row;
+  if (cancel.disabled) return !cancel.hidden;
   if (!connected) {
     status.textContent = 'Waiting for lazymidi…';
     cancel.hidden = true;
@@ -47,15 +66,12 @@ async function updateJob(job, connected) {
   }
   try {
     const result = await chrome.runtime.sendMessage({action:'convertStatus', taskId:job.id});
+    // A stop request may already have returned the final result.
+    if (cancel.disabled) return !cancel.hidden;
     if (!result?.success) throw new Error(result?.error || 'Could not check conversion.');
-    const data = result.data;
-    const active = data.status === 'queued' || data.status === 'processing';
-    if (active && cancel.disabled) return true;
-    status.textContent = data.status === 'queued' ? 'Queued' : data.error || data.progress || data.midi_name || 'Added to Library';
-    cancel.hidden = !active;
-    cancel.disabled = false;
-    return active;
+    return showJob(row, result.data);
   } catch (error) {
+    if (cancel.disabled) return !cancel.hidden;
     status.textContent = error.message;
     cancel.hidden = true;
     return false;

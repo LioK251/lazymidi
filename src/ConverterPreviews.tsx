@@ -36,7 +36,7 @@ export function SongPreview({title,thumbnail,onClick,disabled=false}:{title:stri
   useEffect(()=>setFailed(false),[thumbnail]);
   const src=failed?undefined:thumbnailSrc(thumbnail);
   return <button className="song-preview" aria-label={`Preview ${title}`} onClick={onClick} disabled={disabled}>
-    {src?<img src={src} alt="" loading="lazy" referrerPolicy="no-referrer" onError={()=>setFailed(true)}/>:<PianoPreview style="classic"/>}
+    {src?<img src={src} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={()=>setFailed(true)}/>:<PianoPreview style="classic"/>}
     <span>Preview piano</span>
   </button>;
 }

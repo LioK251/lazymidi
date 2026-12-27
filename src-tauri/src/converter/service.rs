@@ -330,6 +330,15 @@ impl Native {
             ),
             ("GET", r) if r.starts_with("/api/status/") => self.job(&r[12..], false, false),
             ("POST", r) if r.starts_with("/api/stop/") => self.job(&r[10..], true, false),
+            ("POST", "/api/piano-hands") => {
+                let path = lib()?.midi_path(
+                    body["midi_filename"]
+                        .as_str()
+                        .ok_or("Choose a MIDI file.")?,
+                )?;
+                let bytes = read_limited(&path, 128 * 1024 * 1024)?;
+                lib()?.hand_map(&bytes, &body)
+            }
             ("POST", "/api/piano-sheet" | "/api/convert-to-sheets") => {
                 let name = body["midi_filename"]
                     .as_str()
@@ -342,41 +351,50 @@ impl Native {
                         .map(|v| serde_json::from_value::<Vec<String>>(v.clone()))
                         .transpose()
                         .map_err(msg)?;
-                    let split = body
-                        .get("split")
-                        .map(|v| {
-                            v.as_u64()
-                                .and_then(|n| n.try_into().ok())
-                                .ok_or("Invalid staff split.")
-                        })
-                        .transpose()?
-                        .unwrap_or(60);
+                    let bytes = read_limited(&path, 8 * 1024 * 1024)?;
                     let rhythm = body
                         .get("rhythm")
                         .map(|v| v.as_str().ok_or("Invalid rhythm detail."))
                         .transpose()?
-                        .unwrap_or("clean");
-                    let score = lazymidi_core::piano_sheet::generate(
-                        &read_limited(&path, 8 * 1024 * 1024)?,
+                        .unwrap_or("readable");
+                    let (hash, mut prefs) = lib()?.hand_settings(&bytes)?;
+                    if let Some(split) = body.get("split") {
+                        prefs.split = split
+                            .as_u64()
+                            .and_then(|n| n.try_into().ok())
+                            .ok_or("Invalid staff split.")?;
+                    }
+                    let score = lazymidi_core::piano_sheet::generate_with_hands(
+                        &bytes,
                         name,
                         tracks.as_deref(),
-                        split,
+                        &prefs,
                         rhythm,
                     )?;
                     let mut value = score.metadata;
+                    value["hands"]["hash"] = hash.into();
+                    value["hands"]["revision"] = prefs.revision.into();
                     value["midi_base64"] =
                         json!(base64::engine::general_purpose::STANDARD.encode(score.playback));
                     Ok(value)
                 } else {
-                    let settings =
+                    let mut settings =
                         valid_settings(body.get("settings").cloned().unwrap_or_else(|| json!({})))?;
                     let preview = body
                         .get("preview")
                         .map(|v| v.as_bool().ok_or("Invalid preview flag."))
                         .transpose()?
                         .unwrap_or(false);
-                    let smf =
-                        lazymidi_core::smf::Smf::parse(&read_limited(&path, 128 * 1024 * 1024)?)?;
+                    let bytes = read_limited(&path, 128 * 1024 * 1024)?;
+                    let mut manual = Value::Null;
+                    if preview
+                        && settings["transpose_mode"] == "manual"
+                        && body.get("manual_edit").is_some()
+                    {
+                        manual = super::manual::midi(&lib()?.data, &bytes)?;
+                        super::manual::apply(&mut settings, &manual, body["manual_edit"].as_str())?;
+                    }
+                    let smf = lazymidi_core::smf::Smf::parse(&bytes)?;
                     let sheet = lazymidi_core::qwerty_sheet::generate(&smf, &settings)?;
                     let output = format!(
                         "{}_sheets.txt",
@@ -385,9 +403,12 @@ impl Native {
                     if !preview {
                         super::write_sheet(&lib()?.data, &output, &sheet.text)?;
                     }
-                    Ok(
-                        json!({"success":true,"sheets_filename":output,"download_url":format!("/converted/{output}"),"sheet_text":sheet.text,"line_chord_map":sheet.line_chord_map,"line_chord_spans":sheet.line_chord_spans}),
-                    )
+                    let mut result = json!({"success":true,"sheets_filename":output,"download_url":format!("/converted/{output}"),"sheet_text":sheet.text,"line_chord_map":sheet.line_chord_map,"line_chord_spans":sheet.line_chord_spans});
+                    if !manual.is_null() {
+                        result["manual_token"] = manual["token"].take();
+                        result["manual_settings"] = settings;
+                    }
+                    Ok(result)
                 }
             }
             _ => Err("Converter operation not allowed.".into()),
@@ -476,6 +497,71 @@ mod tests {
     use super::*;
     use std::time::{Duration, Instant};
     const MIDI:&[u8]=b"MThd\x00\x00\x00\x06\x00\x00\x00\x01\x01\xe0MTrk\x00\x00\x00\x0d\x00\x90\x3c\x50\x83\x60\x80\x3c\x00\x00\xff\x2f\x00";
+    #[test]
+    fn hand_corrections_follow_content_after_restart_and_reject_stale_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let start = || Native::start(dir.path(), dir.path(), true).unwrap().0;
+        let service = start();
+        let converted = dir.path().join("data/converted");
+        fs::write(converted.join("test.mid"), MIDI).unwrap();
+        let initial = service
+            .request(
+                "POST",
+                "/api/piano-hands",
+                json!({"midi_filename":"test.mid"}),
+            )
+            .unwrap();
+        let mut edit = json!({"midi_filename":"test.mid","hash":initial["hash"],"revision":0,"overrides":{"0:9":"left"}});
+        assert!(service
+            .request("POST", "/api/piano-hands", edit.clone())
+            .is_err());
+        edit["overrides"] = json!({"0:0":"left"});
+        let saved = service
+            .request("POST", "/api/piano-hands", edit.clone())
+            .unwrap();
+        assert_eq!(saved["notes"][0][5], "left");
+        assert_eq!(saved["revision"], 1);
+        assert!(service.request("POST", "/api/piano-hands", edit).is_err());
+        service.shutdown();
+        fs::rename(
+            converted.join("test.mid"),
+            converted.join("new_lazymidi.mid"),
+        )
+        .unwrap();
+        let service = start();
+        let score = service
+            .request(
+                "POST",
+                "/api/piano-sheet",
+                json!({"midi_filename":"new_lazymidi.mid"}),
+            )
+            .unwrap();
+        assert_eq!(score["rhythm"], "readable");
+        assert_eq!(score["hands"]["revision"], 1);
+        assert_eq!(score["hands"]["notes"], saved["notes"]);
+        let mut changed = service
+            .request(
+                "POST",
+                "/api/piano-sheet",
+                json!({"midi_filename":"new_lazymidi.mid","split":64}),
+            )
+            .unwrap();
+        let lib = service.library.lock().unwrap();
+        assert_eq!(lib.hand_settings(MIDI).unwrap().1.split, 60);
+        lib.commit_score(&mut changed).unwrap();
+        assert_eq!(changed["hands"]["revision"], 2);
+        assert!(lib.commit_score(&mut score.clone()).is_err());
+        let (_, state) = lib.hand_settings(MIDI).unwrap();
+        assert_eq!(state.split, 64);
+        assert_eq!(state.overrides.len(), 1);
+        drop(lib);
+        assert!(score["musicxml"]
+            .as_str()
+            .unwrap()
+            .contains("<work-title>new</work-title>"));
+        assert_eq!(fs::read(converted.join("new_lazymidi.mid")).unwrap(), MIDI);
+        service.shutdown();
+    }
     #[test]
     fn fresh_library_and_extension_work_without_models_or_python() {
         let dir = tempfile::tempdir().unwrap();

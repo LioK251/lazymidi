@@ -89,10 +89,13 @@ impl Engine {
         vec![]
     }
     pub fn flush_source(&mut self, source: Source) -> Vec<OutputAction> {
+        self.flush_input(source, None)
+    }
+    fn flush_input(&mut self, source: Source, channel: Option<u8>) -> Vec<OutputAction> {
         let owners: Vec<_> = self
             .owners
             .keys()
-            .filter(|o| o.source == source)
+            .filter(|o| o.source == source && channel.is_none_or(|c| o.channel == c))
             .cloned()
             .collect();
         owners.iter().flat_map(|o| self.release(o)).collect()
@@ -123,8 +126,8 @@ impl Engine {
         qwerty: bool,
         paused: bool,
     ) -> Vec<OutputAction> {
-        if event.kind() == 0xb0 && matches!(event.data1, 120 | 123) {
-            return self.flush_source(source);
+        if event.releases_channel() {
+            return self.flush_input(source, Some(event.channel()));
         }
         let mut output = Vec::new();
         let mut delivered = HashSet::new();
@@ -294,6 +297,38 @@ mod tests {
             }]
         );
         assert!(e.flush().is_empty());
+    }
+    #[test]
+    fn channel_resets_preserve_other_owners_after_remapping() {
+        let p = Profile {
+            routes: vec![crate::routing::Route {
+                id: "output".into(),
+                source: Source::Midi,
+                destination: Destination::Midi("out".into()),
+                enabled: true,
+                channel: None,
+                remap_channel: Some(2),
+            }],
+            ..Profile::default()
+        };
+        for cc in [120, 123] {
+            let mut engine = Engine::default();
+            let mut send = |event| engine.process(Source::Midi, event, &p, false, false);
+            for channel in [0, 1] {
+                send(MidiEvent::note_on(channel, 60, 80));
+                send(MidiEvent::cc(channel, 64, 127));
+            }
+            send(MidiEvent::note_on(0, 62, 80));
+            assert_eq!(
+                send(MidiEvent::cc(0, cc, 0)),
+                [OutputAction::Midi {
+                    id: "out".into(),
+                    event: MidiEvent::note_off(2, 62),
+                }]
+            );
+            assert_eq!(send(MidiEvent::cc(1, cc, 0)).len(), 2);
+            assert!(engine.flush().is_empty());
+        }
     }
     #[test]
     fn remapped_note_and_pedal_release() {

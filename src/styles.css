@@ -964,9 +964,19 @@ main {
 .sheet-mode-switch [role=status] {margin-left:6px;color:var(--muted);white-space:nowrap;}
 .piano-sheet {display:flex;flex-direction:column;flex:1;min-height:0;min-width:0;}
 .piano-sheet[hidden] {display:none;}
-.piano-score-scroll {flex:1;min-height:160px;overflow:auto;background:#fffefa;color:#171717;scrollbar-gutter:stable;}
-.piano-score-paper {padding:12px 8px;min-width:280px;position:relative;cursor:pointer;}
-.piano-score-cursor {border-left:2px solid #397c63;pointer-events:none;}
+.piano-score-scroll {flex:1;min-height:0;overflow:auto;overflow-anchor:none;background:white;color:black;scrollbar-gutter:stable;}
+.piano-score-scroll:not(.piano-pages) {background:#fffefa;color:#171717;padding:12px 8px;}
+.piano-score-paper {min-width:280px;position:relative;cursor:pointer;color-scheme:light;}
+.piano-pages {background:#c9cbce;padding:12px;}
+.piano-pages .piano-score-paper {margin-inline:auto;display:flex;flex-direction:column;gap:16px;}
+.piano-pages .piano-score-paper > div[id^=osmdCanvasPage] {width:100%;background:white;box-shadow:0 1px 5px #0003;}
+.piano-pages .piano-score-paper > div[id^=osmdCanvasPage] > svg {display:block;width:100%;height:auto;}
+.piano-score-cursor {border-left:2px solid #397c63;pointer-events:none;z-index:1!important;}
+.piano-position,.piano-fit {display:flex;align-items:center;gap:6px;white-space:nowrap;font-variant-numeric:tabular-nums;}
+.piano-position button {font-size:20px;padding:0 8px;line-height:1;}
+.piano-position span:last-child {color:var(--muted);}
+.piano-fit button {flex:1;}
+.piano-fit button[aria-pressed=true] {background:var(--accent);color:#12241d;}
 .piano-score-player {width:100%;flex:none;border:0;border-top:1px solid var(--border);margin-top:8px;}
 .piano-sheet > .sheet-toolbar {position:relative;}
 .piano-score-options {position:static;}

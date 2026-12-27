@@ -58,6 +58,9 @@ impl MidiEvent {
     pub fn kind(self) -> u8 {
         self.status & 0xf0
     }
+    pub(crate) fn releases_channel(self) -> bool {
+        self.kind() == 0xb0 && matches!(self.data1, 120 | 123)
+    }
     pub fn bytes(self) -> ([u8; 3], usize) {
         (
             [self.status, self.data1, self.data2],

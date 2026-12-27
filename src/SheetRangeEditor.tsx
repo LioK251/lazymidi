@@ -4,13 +4,15 @@ import {SheetText} from "./SheetText";
 
 type Selection={first:number;last:number|null};
 
-export function TransposeInput({value,chord,busy,onCommit,onError,className}:{
-  value:number;chord:number;busy:boolean;onCommit:(value:number)=>Promise<unknown>;onError:(message:string)=>void;className?:string;
+export function TransposeInput({value,chord,busy,onCommit,onError,className,revision}:{
+  value:number;chord:number;busy:boolean;onCommit:(value:number)=>Promise<unknown>;onError:(message:string)=>void;className?:string;revision?:number;
 }){
   const [draft,setDraft]=useState<string>();
   const next=Number(draft);
   const valid=!!draft?.trim()&&Number.isInteger(next)&&Math.abs(next)<=50;
   const saving=useRef(false);
+  // A newer sheet from the other window supersedes a pending keystroke.
+  useLayoutEffect(()=>{if(!saving.current)setDraft(undefined);},[revision]);
   async function commit(){
     if(draft===undefined||saving.current||busy)return;
     if(!valid){setDraft(undefined);onError("Transpose must be an integer from −50 to 50.");return;}

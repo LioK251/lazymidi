@@ -82,6 +82,7 @@ fn main() {
             overlays::overlay_options,
             overlays::overlay_sheet,
             overlays::get_sheet,
+            converter::manual::manual_transposes,
             overlays::transpose_imported_sheet,
             overlays::export_qwerty_image,
             overlays::export_piano_sheet,

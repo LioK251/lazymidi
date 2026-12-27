@@ -200,3 +200,43 @@ it.each([false,true])("shows browser conversion status or errors in the popup (e
     expect(sendMessage).toHaveBeenCalledTimes(failed?1:2);expect(badge).toHaveBeenCalledWith({text:""});
   }finally{dom.window.close();}
 });
+
+it.each([
+  [{status:"cancelled"},"Cancelled"],
+  [{status:"completed",midi_name:"Song_lazymidi_lazymidi_2.mid"},"Song_2.mid"],
+] as const)("keeps the final stop result even when a stale progress poll finishes later (%s)",async(result,expected)=>{
+  const dom=new JSDOM(readFileSync(new URL("../extension/popup.html",import.meta.url),"utf8"));
+  const document=dom.window.document;
+  const jobs=[{id:"job",title:"Song_lazymidi_2.mid"},{id:"old",title:"Song_lazymidi_remix.mid"}];
+  let refresh!:()=>Promise<void>,resolvePoll!:(response:unknown)=>void;
+  let first=true;
+  const sendMessage=vi.fn(async({action,taskId}:{action:string;taskId:string})=>{
+    if(action==="ping")return {success:true,alive:true};
+    if(taskId==="old")return {success:true,data:{status:"cancelled"}};
+    if(action==="convertStop")return {success:true,data:result};
+    if(first){first=false;return {success:true,data:{status:"queued"}};}
+    return new Promise(resolve=>{resolvePoll=resolve;});
+  });
+  const badge=vi.fn();
+  const chrome={storage:{session:{get:async()=>({conversionJobs:jobs})}},runtime:{sendMessage},action:{setBadgeText:badge}};
+  try{
+    runInNewContext(readFileSync(new URL("../extension/popup.js",import.meta.url),"utf8"),{chrome,document,window:dom.window,setTimeout:(fn:()=>Promise<void>)=>{refresh=fn;},clearTimeout:vi.fn()});
+    await vi.waitFor(()=>expect(refresh).toBeDefined());
+    const [current,old]=document.querySelectorAll("#jobs li");
+    expect(old.querySelector("p")?.textContent).toBe("Cancelled");
+    expect(old.querySelector("strong")?.textContent).toBe("Song_lazymidi_remix.mid");
+    expect(current.querySelector("strong")?.textContent).toBe("Song_2.mid");
+    const cancel=current.querySelector("button")!;
+    expect(cancel.getAttribute("aria-label")).toBe("Cancel Song_2.mid");
+    const poll=refresh();
+    await vi.waitFor(()=>expect(resolvePoll).toBeDefined());
+    cancel.click();
+    await vi.waitFor(()=>expect(current.querySelector("p")?.textContent).toBe(expected));
+    resolvePoll({success:true,data:{status:"processing",progress:"Transcribing"}});
+    await poll;
+    expect(current.querySelector("p")?.textContent).toBe(expected);
+    expect(cancel.hidden).toBe(true);
+    expect(badge).toHaveBeenLastCalledWith({text:""});
+    expect(jobs[0].title).toBe("Song_lazymidi_2.mid");
+  }finally{dom.window.close();}
+});

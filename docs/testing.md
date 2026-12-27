@@ -1,5 +1,30 @@
 # Verification and release qualification
 
+## 0.2.9 piano sheets and local edits on Windows
+
+The Windows x64 build passed the native smoke test on an isolated desktop
+with temporary settings, converter storage and WebView2 data. The test
+reloaded a Manual MIDI edit, rendered the same MIDI with Readable and
+Detailed rhythms, verified unchanged playback and reopened the Visualizer.
+
+A 32-measure synthetic exercise produced three A4 pages in headless Chromium
+and three matching PDF pages. Page 2 seeking, Fit page, Continuous layout,
+window resizing and returning to the same measure were checked. A separate
+round trip through Rust and Tone matched all 564 notes, a hand correction
+and four pedal events after splitting and reopening the MIDI.
+
+The final layout check used a 64-measure exercise. A fresh viewer opened in
+Continuous. Both live layouts omitted the title and credit. The two-page PDF
+included them. Wheel input over Volume changed 80% to 75% and back to 80%,
+and the browser sent both settings changes.
+
+The frontend suite passed 263 tests. The Rust workspace passed 138 tests
+with 10 ignored, and the core suite without default features passed 80
+with 3 ignored. Strict Clippy, formatting and TypeScript checks passed.
+These checks used synthetic input. Physical instruments, a physical printer,
+live browser downloads, model installation and other operating systems
+were outside this run.
+
 ## 0.2.4 native converter on Windows
 
 The extracted Windows x64 portable ZIP passed library-only startup and full

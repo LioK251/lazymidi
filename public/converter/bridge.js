@@ -59,6 +59,13 @@ window.fetch = async function(input, options = {}) {
     parent.postMessage({type:'converter-fetch',id,path,body:options.body ? JSON.parse(options.body) : undefined},location.origin);
   });
 };
+window.pianoHands = async (filename,changes={}) => {
+  const result=await window.fetch('/api/piano-hands',{method:'POST',body:JSON.stringify({midi_filename:filename,...changes})});
+  if(!result.ok)throw Error("Could not load piano hands.");
+  const map=await result.json();
+  if(changes.overrides) parent.postMessage({type:'converter-hands-saved',hash:map.hash,revision:map.revision},location.origin);
+  return map;
+};
 window.loadSheetsSettingsSync = () => settings;
 window.loadSheetsSettings = async () => settings;
 window.saveSheetsSettings = async value => {
@@ -82,6 +89,7 @@ window.addEventListener('message',event=>{
       request.resolve(new Response(JSON.stringify(value),{status:200,headers:{'Content-Type':'application/json'}}));
     }
   }
+  if(message?.type==='converter-hands-changed') void window.refreshPianoHands?.(message);
   if(message?.type==='converter-visibility') window.setVisualizerActive?.(message.visible);
   if(message?.type==='converter-seek'&&message.revision===playbackRevision&&Number.isFinite(message.time))window.seekPianoPlayback?.(message.time);
   if(message?.type==='converter-style') {
@@ -102,6 +110,6 @@ window.addEventListener('message',event=>{
     playbackRevision=message.revision;
     settings=canonicalSettings(message.settings);
     assetRoot=message.assetRoot;
-    if(message.filename)void window.openPianoVisualizer(message.filename,message.midiBase64).then(loaded=>{if(revision===visualizeRevision)parent.postMessage({type:'converter-visualizer-ready',filename:message.filename,loaded:!!loaded},location.origin);});
+    if(message.filename)void window.openPianoVisualizer(message.filename,message.midiBase64,message.hands).then(loaded=>{if(revision===visualizeRevision)parent.postMessage({type:'converter-visualizer-ready',filename:message.filename,revision:message.revision,loaded:!!loaded},location.origin);});
   }
 });

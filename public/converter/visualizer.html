@@ -16,13 +16,14 @@
       <!-- Seek bar -->
       <input type="range" id="pv-seek" class="pv-seek-bar" aria-label="Playback position" min="0" max="100" value="0" step="any">
         <div id="pv-hand-editor" hidden>
-          <p>Pause and click a falling note, or select a note near the playhead. Crossings may need correction. Corrections stay in this browser.</p>
+          <p>Pause and click a falling note, or select a note near the playhead. Crossings may need correction. Corrections are saved locally for this MIDI and used in the score, playback and split export.</p>
           <div class="pv-tool-row">
             <label>Note <select id="pv-note-select" aria-label="Note to assign"></select></label>
             <button id="pv-assign-left" type="button">Assign left</button>
             <button id="pv-assign-right" type="button">Assign right</button>
             <button id="pv-assign-auto" type="button">Use estimate</button>
             <button id="pv-reset-hands" type="button">Reset corrections</button>
+            <button id="pv-export-hands" type="button">Export split-hand MIDI</button>
           </div>
         </div>
       <p id="pv-tools-status" class="pv-status" role="status" aria-live="polite"></p>
@@ -33,7 +34,7 @@
           <button id="pv-stop" title="Stop" aria-label="Stop">&#9632;</button>
         </div>
         <div id="pv-time-display" class="pv-time">0:00 / 0:00</div>
-        <div class="pv-volume-group">
+        <div class="pv-volume-group" title="Scroll to adjust volume">
           <button id="pv-volume-icon" type="button" class="pv-volume-icon" aria-label="Mute"></button>
           <input type="range" id="pv-volume" class="pv-volume-slider" aria-label="Volume" min="0" max="1" step="0.001" value="0.8">
         </div>

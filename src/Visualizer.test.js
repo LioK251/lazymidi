@@ -5,6 +5,186 @@ import {resolve} from "node:path";
 import {JSDOM} from "jsdom";
 import {Midi} from "@tonejs/midi";
 
+function handViewer(){
+  const source=name=>readFileSync(resolve("public/converter",name),"utf8");
+  const {window:w}=new JSDOM(source("visualizer.html"),{url:"http://localhost",runScripts:"outside-only"});
+  const midi=new Midi();
+  for(const [channel,program,pitch] of [[0,0,48],[1,0,72],[2,40,69],[9,0,38]]){
+    const track=midi.addTrack();
+    track.channel=channel;track.instrument.number=program;
+    track.addNote({midi:pitch,ticks:0,durationTicks:480,velocity:.7});
+  }
+  const bytes=midi.toArray().buffer;
+  w.document.documentElement.classList.add("score-transport");
+  w.document.querySelector(".pv-stage").getBoundingClientRect=()=>({width:640,height:360});
+  w.requestAnimationFrame=vi.fn(()=>1);w.cancelAnimationFrame=vi.fn();w.matchMedia=()=>({matches:false});
+  w.HTMLCanvasElement.prototype.getContext=()=>({setTransform(){}});
+  Object.defineProperty(w.crypto,"subtle",{value:webcrypto.subtle});
+  w.Midi=Midi;w.MidiDownloads={ensureLibrary:async()=>{}};
+  w.loadSheetsSettingsSync=()=>({visualizer_style:"classic"});w.loadSheetsSettings=async()=>({});
+  w.fetch=async()=>({ok:true,json:async()=>({soundfonts:[]}),arrayBuffer:async()=>bytes});
+  const live=[],offline=[];
+  w.AudioContext=class {
+    currentTime=0;sampleRate=48000;
+    createGain(){return {connect(){},gain:{setValueAtTime(){},linearRampToValueAtTime(){},exponentialRampToValueAtTime(){},setTargetAtTime(){}}};}
+    createOscillator(){
+      const frequency={value:0};
+      const notes=this instanceof w.OfflineAudioContext?offline:live;
+      return {frequency,connect(){},stop(){},start(){notes.push(frequency.value);}};
+    }
+  };
+  w.OfflineAudioContext=class extends w.AudioContext{async startRendering(){return {};}};
+  const render=vi.fn(async()=>{});
+  w.loadVideoExporter=async()=>({offlineVideoCodec:async()=>"avc",renderOfflineVideo:render});
+  for(const file of ["piano-styles.js","piano-enhancements.js","piano-visualizer.js"])w.eval(source(file));
+  const field=id=>w.document.getElementById("pv-"+id);
+  const click=id=>field(id).click();
+  const map=(revision=0,overrides={})=>({hash:"source",revision,overrides,notes:[
+    ["8:2",1,72,0,480,overrides["8:2"]??"right"],
+    ["7:11",0,48,0,480,overrides["7:11"]??"left"]
+  ]});
+  return {w,field,click,map,bytes,live,offline,render};
+}
+
+it("changes and saves volume over the speaker and slider without taking over score scrolling",()=>{
+  const {w,field,click}=handViewer();
+  try{
+    w.saveSheetsSettings=vi.fn();
+    const slider=field("volume"),icon=field("volume-icon");
+    const wheel=(el,deltaY,options={})=>el.dispatchEvent(new w.WheelEvent("wheel",{bubbles:true,cancelable:true,deltaY,...options}));
+    expect(wheel(slider,-100)).toBe(false);
+    expect(slider.valueAsNumber).toBe(.85);
+    expect(w.saveSheetsSettings).toHaveBeenLastCalledWith(expect.objectContaining({visualizer_volume:.85,visualizer_muted:false}));
+    expect(wheel(icon,3,{deltaMode:1})).toBe(false);
+    expect(slider.valueAsNumber).toBe(.8);
+    wheel(slider,-20);
+    expect(slider.valueAsNumber).toBe(.81);
+    slider.value="0.99";wheel(slider,-120);
+    expect(slider.valueAsNumber).toBe(1);
+    slider.value="0.03";wheel(icon,120);
+    expect(slider.valueAsNumber).toBe(0);
+    expect(icon.getAttribute("aria-label")).toBe("Unmute");
+    click("volume-icon");
+    expect(slider.valueAsNumber).toBe(1);
+    expect(wheel(icon,100,{ctrlKey:true})).toBe(true);
+    expect(wheel(field("seek"),100)).toBe(true);
+    slider.disabled=true;
+    expect(wheel(slider,100)).toBe(true);
+    expect(slider.valueAsNumber).toBe(1);
+  }finally{w.close();}
+});
+
+it("keeps muted hands through a score refresh and resets them for another song",async()=>{
+  const {w,click,field,map}=handViewer();
+  try{
+    await w.openPianoVisualizer("a.mid",undefined,map());
+    click("toggle-left");
+    await w.openPianoVisualizer("a.mid",undefined,map(1));
+    expect(field("toggle-left").getAttribute("aria-pressed")).toBe("false");
+    await w.openPianoVisualizer("b.mid",undefined,{...map(),hash:"next"});
+    expect(field("toggle-left").getAttribute("aria-pressed")).toBe("true");
+  }finally{w.close();}
+});
+
+it("keeps the embedded player open on Escape and exports the actual split source",async()=>{
+  const {w,click,field,map}=handViewer();
+  try{
+    w.pianoHands=vi.fn(async()=>map());
+    await w.openPianoVisualizer("example_lazymidi.MID");
+    const send=vi.spyOn(w,"postMessage").mockImplementation(()=>{});
+    click("edit-hands");
+    click("export-hands");
+    expect(send).toHaveBeenCalledWith({type:"converter-export-hands",filename:"example_lazymidi.MID"},w.location.origin);
+    w.document.dispatchEvent(new w.KeyboardEvent("keydown",{key:"Escape"}));
+    expect(field("hand-editor").hidden).toBe(true);
+    expect(w.document.getElementById("piano-visualizer-modal").classList.contains("hidden")).toBe(false);
+  }finally{w.close();}
+});
+
+it("matches hand IDs by channel, pitch and exact note boundaries, skipping non-piano collisions",()=>{
+  const {w}=handViewer();
+  try{
+    const note={channel:1,midi:60,ticks:240,durationTicks:480,piano:true};
+    const notes=[{...note,id:"strings",piano:false},{...note,id:"short",durationTicks:240},
+      {...note,id:"other",channel:0},{...note,id:"first"},{...note,id:"second"},{...note,id:"extra"}];
+    const {hands,sources}=w.PianoEnhancements.matchHands(notes,[
+      ["7:3",1,60,240,720,"left"],["9:1",1,60,240,720,"right"],["7:4",1,60,240,480,"right"]
+    ]);
+    expect(hands).toEqual({short:"right",first:"left",second:"right"});
+    expect(sources).toEqual({short:"7:4",first:"7:3",second:"9:1"});
+  }finally{w.close();}
+});
+
+it("persists corrections by original event ID, restores them on reload and migrates legacy edits only once",async()=>{
+  const {w,field,click,map,bytes}=handViewer();
+  try{
+    const key=await w.PianoEnhancements.storageKey(bytes);
+    const hash=key.split(":")[1];
+    w.localStorage.setItem(key,JSON.stringify({"0:0":"right","2:0":"left","1:0":"invalid"}));
+    let saved={...map(),hash};
+    w.pianoHands=vi.fn(async(_name,changes)=>{
+      if(changes.overrides)saved={...map(saved.revision+1,changes.overrides),hash};
+      return saved;
+    });
+    await w.openPianoVisualizer("song.mid");
+    expect(w.pianoHands).toHaveBeenCalledWith("song.mid",{hash});
+    expect(w.pianoHands).toHaveBeenCalledWith("song.mid",{hash,revision:0,overrides:{"7:11":"right"}});
+    click("edit-hands");
+    const select=field("note-select");
+    expect(select.options.length).toBe(2);
+    expect(select.options[0].text).toContain("48 · right");
+    select.selectedIndex=1;select.dispatchEvent(new w.Event("change"));
+    click("assign-left");
+    await vi.waitFor(()=>expect(select.options[1].text).toContain("72 · left"));
+    expect(w.pianoHands).toHaveBeenLastCalledWith("song.mid",{hash,revision:1,overrides:{"7:11":"right","8:2":"left"}});
+    await w.openPianoVisualizer("renamed.mid");
+    expect(select.options[1].text).toContain("72 · left");
+    click("assign-auto");
+    await vi.waitFor(()=>expect(select.options[0].text).toContain("48 · left"));
+    expect(saved.overrides).toEqual({"8:2":"left"});
+    click("reset-hands");
+    await vi.waitFor(()=>expect(select.options[1].text).toContain("72 · right"));
+    await w.openPianoVisualizer("song.mid");
+    expect(saved.overrides).toEqual({});
+    expect(select.options[0].text).toContain("48 · left");
+  }finally{w.close();}
+});
+
+it("preserves newer hand revisions when a save finishes late and keeps rejected edits out of playback",async()=>{
+  const {w,field,click,map}=handViewer();
+  try{
+    await w.openPianoVisualizer("song.mid",undefined,map(2));
+    click("edit-hands");
+    let finish;
+    w.pianoHands=vi.fn().mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;})).mockResolvedValueOnce(map(4));
+    click("assign-right");
+    await w.refreshPianoHands({hash:"different",revision:8});
+    await w.refreshPianoHands({hash:"source",revision:2});
+    expect(w.pianoHands).toHaveBeenCalledOnce();
+    await w.refreshPianoHands({hash:"source",revision:4});
+    finish(map(3,{"7:11":"right"}));
+    await vi.waitFor(()=>expect(field("assign-right").disabled).toBe(false));
+    expect(field("note-select").options[0].text).toContain("48 · left");
+    w.pianoHands.mockRejectedValueOnce(new Error("Disk full"));
+    click("assign-right");
+    await vi.waitFor(()=>expect(field("tools-status").textContent).toContain("Disk full"));
+    expect(w.pianoHands).toHaveBeenLastCalledWith("song.mid",{hash:"source",revision:4,overrides:{"7:11":"right"}});
+    expect(field("note-select").options[0].text).toContain("48 · left");
+  }finally{w.close();}
+});
+
+it("keeps non-piano parts audible when both hands are muted in live playback and offline export",async()=>{
+  const {w,click,map,live,offline,render}=handViewer();
+  try{
+    await w.openPianoVisualizer("song.mid",undefined,map());
+    click("toggle-left");click("toggle-right");click("play");
+    expect(live).toEqual([440]);
+    click("stop");click("render-video");
+    await vi.waitFor(()=>expect(render).toHaveBeenCalledOnce());
+    expect(offline).toEqual([440]);
+  }finally{w.close();}
+});
+
 it("keeps the Appearance click handler on the stack while messaging the parent in WebKit",()=>{
   const source=name=>readFileSync(resolve("public/converter",name),"utf8");
   const {window:w}=new JSDOM(source("visualizer.html"),{url:"http://localhost",runScripts:"outside-only"});

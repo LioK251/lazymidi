@@ -1,4 +1,4 @@
-use super::{Change, Played, Track, DIV};
+use super::{Change, Played, DIV};
 use std::collections::{BTreeMap, BTreeSet};
 
 fn median(mut values: Vec<f64>) -> f64 {
@@ -11,158 +11,13 @@ fn median(mut values: Vec<f64>) -> f64 {
     }
 }
 
-pub(super) fn assign_hands(
-    notes: &mut [Played],
-    tracks: &[Track],
-    selection: &[usize],
-    split: u8,
-) -> bool {
-    let mut hand = BTreeMap::new();
-    for &track in selection {
-        let name = tracks[track].name.to_lowercase();
-        let mut words = name.split(|c: char| !c.is_alphanumeric() && c != '_');
-        if words.clone().any(|w| matches!(w, "left" | "lh")) {
-            hand.insert(track, 1);
-        } else if words.any(|w| matches!(w, "right" | "rh")) {
-            hand.insert(track, 0);
-        }
-    }
-    if hand.is_empty()
-        && split == 60
-        && selection.len() == 2
-        && selection.iter().all(|&t| tracks[t].piano)
-    {
-        let centers: Vec<_> = selection
-            .iter()
-            .filter_map(|&id| {
-                let values: Vec<_> = notes
-                    .iter()
-                    .filter(|n| n.track == id)
-                    .map(|n| f64::from(n.pitch))
-                    .collect();
-                if values.is_empty() {
-                    None
-                } else {
-                    Some((id, median(values)))
-                }
-            })
-            .collect();
-        if centers.len() == 2 && (centers[0].1 - centers[1].1).abs() >= 12.0 {
-            hand.insert(centers[0].0, usize::from(centers[0].1 < centers[1].1));
-            hand.insert(centers[1].0, usize::from(centers[0].1 > centers[1].1));
-        }
-    }
-    if hand.is_empty() && selection.len() == 1 && tracks[selection[0]].piano {
-        // Dynamic continuity- and span-aware hand separation anchored around `split`.
-        let mut order: Vec<usize> = (0..notes.len()).collect();
-        order.sort_by(|&a, &b| {
-            notes[a]
-                .start
-                .total_cmp(&notes[b].start)
-                .then(notes[a].pitch.cmp(&notes[b].pitch))
-        });
-        let split_f = f64::from(split);
-        let mut lh_center = (split_f - 12.0).max(36.0);
-        let mut rh_center = (split_f + 7.0).min(84.0);
-        let mut lh_time = -10.0_f64;
-        let mut rh_time = -10.0_f64;
-        let mut i = 0;
-        while i < order.len() {
-            let t0 = notes[order[i]].start;
-            let mut j = i + 1;
-            while j < order.len() && notes[order[j]].start - t0 <= 0.08 {
-                j += 1;
-            }
-            let chord = &order[i..j];
-            let dt_l = (t0 - lh_time).max(0.0);
-            let dt_r = (t0 - rh_time).max(0.0);
-            let mut best_k = 0;
-            let mut best_cost = f64::INFINITY;
-            for k in 0..=chord.len() {
-                let mut cost = 0.0;
-                if k > 0 {
-                    let lo = f64::from(notes[chord[0]].pitch);
-                    let hi = f64::from(notes[chord[k - 1]].pitch);
-                    let span = hi - lo;
-                    if span > 12.0 {
-                        cost += (span - 12.0) * 6.0;
-                    }
-                    let mid = (lo + hi) * 0.5;
-                    cost += (mid - lh_center).abs() * 0.45 * (-dt_l / 2.0).exp();
-                    if chord.len() == 1 && dt_l <= 0.35 && (mid - lh_center).abs() <= 7.0 {
-                        cost -= 2.8;
-                    }
-                    if dt_r <= 0.75 && hi > rh_center + 2.0 {
-                        cost += (hi - rh_center) * 1.4;
-                    }
-                    if hi > split_f + 7.0 {
-                        cost += (hi - (split_f + 7.0)) * 2.5;
-                    } else if hi >= split_f {
-                        cost += (hi - split_f) * 0.55;
-                    }
-                }
-                if k < chord.len() {
-                    let lo = f64::from(notes[chord[k]].pitch);
-                    let hi = f64::from(notes[chord[chord.len() - 1]].pitch);
-                    let span = hi - lo;
-                    if span > 12.0 {
-                        cost += (span - 12.0) * 6.0;
-                    }
-                    let mid = (lo + hi) * 0.5;
-                    cost += (mid - rh_center).abs() * 0.45 * (-dt_r / 2.0).exp();
-                    if chord.len() == 1 && dt_r <= 0.35 && (mid - rh_center).abs() <= 7.0 {
-                        cost -= 2.8;
-                    }
-                    if dt_l <= 0.75 && lo < lh_center - 2.0 {
-                        cost += (lh_center - lo) * 1.4;
-                    }
-                    if lo < split_f - 7.0 {
-                        cost += ((split_f - 7.0) - lo) * 2.5;
-                    } else if lo < split_f {
-                        cost += (split_f - lo) * 0.55;
-                    }
-                }
-                if cost < best_cost {
-                    best_cost = cost;
-                    best_k = k;
-                }
-            }
-            for (pos, &idx) in chord.iter().enumerate() {
-                notes[idx].hand = usize::from(pos < best_k);
-            }
-            if best_k > 0 {
-                let mid = (f64::from(notes[chord[0]].pitch)
-                    + f64::from(notes[chord[best_k - 1]].pitch))
-                    * 0.5;
-                lh_center = lh_center * 0.7 + mid * 0.3;
-                lh_time = t0;
-            }
-            if best_k < chord.len() {
-                let mid = (f64::from(notes[chord[best_k]].pitch)
-                    + f64::from(notes[chord[chord.len() - 1]].pitch))
-                    * 0.5;
-                rh_center = rh_center * 0.7 + mid * 0.3;
-                rh_time = t0;
-            }
-            i = j;
-        }
-        return false;
-    }
-    for note in notes {
-        note.hand = hand
-            .get(&note.track)
-            .copied()
-            .unwrap_or(usize::from(note.pitch < split));
-    }
-    hand.is_empty() && split == 60 && selection.len() == 1 && tracks[selection[0]].piano
-}
-
 type Timing = (f64, Vec<(f64, f64)>);
 
 pub(super) fn fit_performance(
     notes: &mut [Played],
     marks: &BTreeMap<u64, Change>,
     detail: i32,
+    readable: bool,
 ) -> Option<Timing> {
     if marks.iter().any(|(&tick, m)| {
         m.key.is_some()
@@ -171,17 +26,21 @@ pub(super) fn fit_performance(
     }) {
         return None;
     }
-    let mut all: Vec<_> = notes.iter().map(|n| n.start).collect();
-    all.sort_unstable_by(f64::total_cmp);
+    let mut all: Vec<_> = notes.iter().map(|n| (n.start, n.pitch)).collect();
+    all.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
     all.dedup();
     let mut onsets: Vec<f64> = Vec::new();
-    for start in all {
+    let mut pitches = [false; 128];
+    for (start, pitch) in all {
         if onsets
             .last()
             .is_none_or(|&previous| start - previous > 0.08)
+            || readable && pitches[usize::from(pitch)]
         {
             onsets.push(start);
+            pitches.fill(false);
         }
+        pitches[usize::from(pitch)] = true;
     }
     if onsets.len() < 16 {
         return None;
@@ -239,9 +98,12 @@ pub(super) fn fit_performance(
     let detail = f64::from(detail);
     let mut beats = vec![0.0];
     for gap in gaps {
-        beats.push(
-            beats.last().unwrap() + (gap / quarter * detail).round_ties_even().max(1.) / detail,
-        );
+        let duration = gap / quarter;
+        let mut step = (duration * detail).round_ties_even().max(1.) / detail;
+        if readable && error(duration * 6.) < 0.08 && error(duration * 8.) > 0.2 {
+            step = (duration * 6.).round_ties_even() / 6.;
+        }
+        beats.push(beats.last().unwrap() + step);
     }
     for note in notes {
         let index = onsets.partition_point(|&s| s <= note.start) - 1;
@@ -265,7 +127,7 @@ pub(super) struct Slot {
     pub short: bool,
 }
 
-fn align_chords(notes: &mut [Played], hand: usize) -> Vec<Vec<usize>> {
+fn align_chords(notes: &mut [Played], hand: usize) {
     let mut groups: Vec<Vec<usize>> = Vec::new();
     for (i, note) in notes.iter().enumerate().filter(|(_, n)| n.hand == hand) {
         let append = groups.last().is_some_and(|g| {
@@ -302,49 +164,49 @@ fn align_chords(notes: &mut [Played], hand: usize) -> Vec<Vec<usize>> {
             i += count;
         }
     }
-    groups
+}
+
+fn readable_grid(offsets: &[f64]) -> i32 {
+    let fits = |d: f64| {
+        offsets
+            .iter()
+            .all(|&x| (x - (x * d).round() / d).abs() < 0.06)
+    };
+    if fits(2.) {
+        return 2;
+    }
+    if fits(4.) {
+        return 4;
+    }
+    // Two distinct off-beats distinguish a triplet from one loosely played straight note.
+    let offbeats: BTreeSet<_> = offsets
+        .iter()
+        .map(|x| (x * 6.).round() as i32)
+        .filter(|p| p % 3 != 0)
+        .collect();
+    if offbeats.len() >= 2 && fits(6.) {
+        let error = |d: f64| {
+            offsets
+                .iter()
+                .map(|x| (x - (x * d).round() / d).abs())
+                .sum::<f64>()
+        };
+        if error(6.) < error(8.) {
+            return if fits(3.) { 3 } else { 6 };
+        }
+    }
+    8
 }
 
 pub(super) fn quantize(
     notes: &mut [Played],
     detail: i32,
-    split_chords: bool,
     performance: bool,
+    readable: bool,
 ) -> [Vec<Slot>; 2] {
     notes.sort_by(|a, b| a.start.total_cmp(&b.start).then(a.pitch.cmp(&b.pitch)));
-    let right = align_chords(notes, 0);
+    align_chords(notes, 0);
     align_chords(notes, 1);
-    if split_chords {
-        let mut bass: Vec<_> = notes
-            .iter()
-            .filter(|n| n.hand == 1)
-            .map(|n| (n.start, n.end))
-            .collect();
-        bass.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
-        let mut first = 0;
-        let mut held: f64 = 0.;
-        for mut group in right {
-            let start = notes[group[0]].start;
-            while first < bass.len() && bass[first].0 <= start {
-                held = held.max(bass[first].1);
-                first += 1;
-            }
-            group.sort_unstable_by_key(|&i| notes[i].pitch);
-            if group.len() < 2 || held > start + 0.08 || notes[group[0]].pitch > 64 {
-                continue;
-            }
-            let gap = |i: usize| notes[group[i]].pitch - notes[group[i - 1]].pitch;
-            let mut cut = 1;
-            if group.len() >= 3 && gap(2) > gap(1) {
-                cut = 2;
-            }
-            if gap(cut) >= 4 && notes[group[cut - 1]].pitch <= 67 {
-                for &i in &group[..cut] {
-                    notes[i].hand = 1;
-                }
-            }
-        }
-    }
     std::array::from_fn(|hand| {
         let mut offsets = BTreeMap::<i32, Vec<f64>>::new();
         for n in notes.iter().filter(|n| n.hand == hand) {
@@ -357,6 +219,10 @@ pub(super) fn quantize(
         for (beat, mut offsets) in offsets {
             offsets.sort_unstable_by(f64::total_cmp);
             offsets.dedup();
+            if readable {
+                divisors.insert(beat, readable_grid(&offsets));
+                continue;
+            }
             let triplet = if detail == 8 { 6 } else { 3 };
             let err =
                 |x: f64, d: i32| (x - (x * f64::from(d)).round_ties_even() / f64::from(d)).abs();
@@ -378,10 +244,23 @@ pub(super) fn quantize(
             );
         }
         let mut attacks = BTreeMap::<i32, Vec<(&Played, i32)>>::new();
+        let mut repeats: [Vec<i32>; 128] = std::array::from_fn(|_| Vec::new());
+        let mut previous = [None; 128];
         for note in notes.iter().filter(|n| n.hand == hand) {
-            let divisor = divisors[&(note.start.floor() as i32)];
-            let start =
+            let mut divisor = divisors[&(note.start.floor() as i32)];
+            let mut start =
                 (note.start * f64::from(divisor)).round_ties_even() as i32 * (DIV / divisor);
+            if readable {
+                let pitch = usize::from(note.pitch);
+                if let Some(&last) = repeats[pitch].last() {
+                    if start <= last && previous[pitch] != Some(note.start) {
+                        start = last + DIV / 8;
+                        divisor = 8;
+                    }
+                }
+                repeats[pitch].push(start);
+                previous[pitch] = Some(note.start);
+            }
             attacks.entry(start).or_default().push((note, divisor));
         }
         let mut result = BTreeMap::<(i32, i32), Slot>::new();
@@ -452,9 +331,16 @@ pub(super) fn quantize(
                     * (DIV / divisor))
                     .max(start + DIV / divisor);
                 let mut short = false;
+                if readable {
+                    let pitches = &repeats[usize::from(note.pitch)];
+                    if let Some(&repeat) = pitches.get(pitches.partition_point(|&t| t <= start)) {
+                        end = end.min(repeat);
+                    }
+                }
                 if let Some(next) = next.filter(|&t| {
-                    performance
+                    (performance || readable)
                         && t - start <= DIV * 2
+                        && (!readable || t - start <= DIV / 2 || end + DIV / 4 >= t)
                         && note.end <= f64::from(t) / f64::from(DIV) + 0.25
                 }) {
                     end = next;

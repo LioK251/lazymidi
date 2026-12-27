@@ -1,5 +1,5 @@
-import {OpenSheetMusicDisplay} from "opensheetmusicdisplay";
-import "./piano-score";
+import type {OpenSheetMusicDisplay} from "opensheetmusicdisplay";
+import {createScore,drawPages} from "./piano-score";
 
 export async function printPiano(musicxml:string,title:string):Promise<void> {
   const previousTitle=document.title;
@@ -22,29 +22,9 @@ export async function printPiano(musicxml:string,title:string):Promise<void> {
   try{
     const name=title.trim().replace(/[<>:"/\\|?*\x00-\x1f]/g,"_").replace(/[. ]+$/,"").replace(/_lazymidi$/i,"")||"score";
     document.title=`${name}_lazymidi`;
-    osmd=new OpenSheetMusicDisplay(paper,{backend:"svg",autoResize:false,pageFormat:"A4_P",
-      drawTitle:true,drawComposer:false,drawSubtitle:true,drawLyricist:false,drawPartNames:false,drawMeasureNumbers:true});
-    osmd.EngravingRules.AutoGenerateMultipleRestMeasuresFromRestMeasures=false;
-    osmd.EngravingRules.TupletNumberLimitConsecutiveRepetitions=false;
-    osmd.EngravingRules.VoiceSpacingMultiplierVexflow=1;
+    osmd=createScore(paper,"print");
     await osmd.load(musicxml);
-    osmd.Zoom=.7;
-    // Leave room for tall beams, ledger notes and ties at the page edges.
-    osmd.EngravingRules.PageTopMargin=10;
-    osmd.EngravingRules.PageBottomMargin=10;
-    const measure=document.createElement("canvas").getContext("2d")!;
-    measure.font='28px "Times New Roman"';
-    const lines=[""];
-    for(const character of title.replace(/\s+/g," ").trim()){
-      const line=lines.at(-1)!+character;
-      if(measure.measureText(line).width<=690){lines[lines.length-1]=line;continue;}
-      const space=line.lastIndexOf(" ");
-      lines[lines.length-1]=space>0?line.slice(0,space):lines.at(-1)!;
-      lines.push(space>0?line.slice(space+1):character);
-    }
-    osmd.EngravingRules.TitleTopDistance+=(lines.length-1)*osmd.EngravingRules.SheetTitleHeight;
-    osmd.Sheet.TitleString=lines.join("\n");osmd.Sheet.SubtitleString="lazymidi";
-    osmd.render();
+    drawPages(osmd,paper,title);
     if(!paper.querySelector("svg"))throw new Error("No printable score was generated.");
     await document.fonts?.ready;
     // Let the desktop webview receive the document title before opening its print UI.

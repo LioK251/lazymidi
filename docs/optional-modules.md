@@ -221,9 +221,14 @@ legacy `_transkun` suffix, while exports use `_lazymidi`.
 
 Choose **Sheet** on a Library card, then **Float** if it opens inside Convert.
 The floating viewer's **QWERTY** and **Piano** buttons switch formats in the same
-window. Piano shows treble and bass staves, playback, seeking, zoom and a following
-cursor. Click a note, rest or bar to jump there; playing stays playing and paused
-stays paused. Follow keeps both staves visible when they fit in the window.
+window. Piano opens in the classic Continuous layout. Choose **View → Layout →
+A4 pages** for numbered portrait pages with Fit width and Fit page. The
+viewer remembers your choice. The title bar shows the song name in both
+formats. The Piano score itself shows the title and credit only on export. Scroll over the speaker or volume slider to adjust playback
+volume in Piano and Visualizer. Scroll over the score to move through it.
+The page arrows move between pages. The measure number helps you keep your place. Click a note, rest or
+bar to jump there while playing or paused. Follow keeps both staves visible
+when they fit in the window.
 Manual scrolling turns Follow off. Closing, minimizing, replacing the
 score or opening another player pauses the previous playback.
 
@@ -236,11 +241,14 @@ settings to hide Piano in Convert and the floating viewer. Library cards keep
 the same compact Sheet, Export and × row either way. An already loaded score stays open.
 
 Use **Tracks & rhythm** to select tracks, change the staff split or choose finer
-rhythm detail. The selector lists MIDI source tracks, not hands; one track can
-contain notes for both staves. Named left/right tracks determine the staff. At the default C4
-split, two piano tracks with distinct registers stay together as hands, and
-mixed-track accompaniment can rise above middle C. A custom split applies to
-unnamed tracks. Each staff keeps its own straight or triplet rhythm.
+rhythm detail. **Readable (adaptive)** is the default. It chooses a rhythmic
+grid for the passage, groups nearby chord attacks and simplifies releases.
+For a fixed level of detail choose Clean, Standard or Detailed. One source
+track can contain notes for both staves. Named left/right tracks determine
+the staff. At the default C4 split, detection considers note timing, hand
+movement, held notes, chord span and separate registers. A custom split
+applies to unnamed tracks and is saved for this MIDI. Manual hand corrections
+take priority. Each staff keeps its own straight or triplet rhythm.
 Sustained register changes choose a suitable clef. Eighth-note triplets in 4/4
 use six-note beams across each half-bar when the passage is continuous.
 Notation groups chords, simplifies short releases into staccato
@@ -254,10 +262,19 @@ counts as one endpoint. Type a value beside the last note you selected and
 press **Enter** or **Apply**. **Escape** cancels the selection. Repeat to
 transpose other passages independently. Editing a generated sheet's transpose
 heading or an existing point in the Convert preview updates the notes as you
-type. In the Sheet Viewer, Manual mode also
-works on imported VP text. Use **Copy** to keep the result. The original text
-file stays intact, and any notes moved by octaves are reported after applying
-the edit.
+type.
+
+Applied Manual edits are saved locally for MIDI sheets and imported VP text.
+Reopen the same file and choose **Manual** to restore them. **Original** leaves
+the edits saved. **Reset manual transposes** clears this song's edits after
+confirmation. Older shared points can be brought into a MIDI sheet with
+**Import legacy points**. The original text file stays intact. The viewer
+reports notes moved by octaves after applying an edit.
+
+Saved edits follow the file contents across renames. Identical copies share
+edits and a replacement with different contents starts fresh. The local
+records live in `converter/data/manual-transposes`. MIDI records include the
+chord grouping used when the points were saved.
 
 **Copy Transposes** copies the sequence as space-separated values. Float monitor
 automatically loads the latest VP sheet's transpose headings when visible,
@@ -294,7 +311,8 @@ Source MIDI files remain unchanged.
 In Piano, **Export → Export MusicXML** saves the currently displayed score,
 including track, split and rhythm choices. Open it in MuseScore or another
 notation editor for further editing. **Export → Print / Save PDF** prepares
-A4 pages and opens the system print dialog; choose a PDF destination there.
+an A4 score with the title and opens the system print dialog. Choose
+a PDF destination there.
 The song title is centered, long titles wrap, and **lazymidi** appears beneath.
 MusicXML records lazymidi as the arranger. Printing pauses playback and leaves
 the live viewer's zoom and layout unchanged. MusicXML import is not supported.
@@ -304,7 +322,15 @@ the live viewer's zoom and layout unchanged. MusicXML import is not supported.
 Song previews open a reusable visualizer window with Basic synth, imported SF2
 fonts, appearance controls, hand assignment and video export. Closing the
 window stops playback and keeps its loaded font cached until the app exits.
-Save appearance retains visual settings; Reset background preserves imported
+Use **Edit hands** to select a note near the playhead and assign it left or
+right, or choose **Use estimate**. These edits stay in `converter/data/piano-hands`
+and update the open score, both players and video exports. **Left** and **Right**
+mute individual hands. Other instruments keep playing. Use **Edit hands →
+Export split-hand MIDI** to save a copy with separate hand tracks. The
+Library **Export** button still exports the original MIDI. The app hides
+`_lazymidi` in song titles and keeps it in filenames.
+
+Save appearance retains visual settings. Reset background preserves imported
 files. Video export uses offline rendering when the system supports it. Video
 backgrounds, animated GIFs and larger exports use real-time rendering. Keep the
 window visible during either mode.

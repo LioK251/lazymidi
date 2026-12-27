@@ -8,7 +8,7 @@ import {SheetTools,transposeHeadings} from "./SheetText";
 import SheetRangeEditor,{TransposeInput} from "./SheetRangeEditor";
 import {codeToHid} from "./Piano88";
 import TitleBar from "./TitleBar";
-import {defaults,displayName,gamePoints,pitchPoints,transposeModes,transposeRange} from "./converter-api";
+import {defaults,displayName,gamePoints,pitchPoints,transposeModes,transposeRange,generalSettings,withManualGrouping} from "./converter-api";
 import type {PianoContent,PianoOptions,Point,SheetContent,Values} from "./converter-api";
 
 const PianoSheet=lazy(()=>import("./PianoSheet"));
@@ -80,7 +80,6 @@ export default function Overlay({kind}:{kind:string}) {
   const topQueue=useRef(Promise.resolve());
   const [error,setError]=useNotice();
   const [editNotice,setEditNotice]=useNotice();
-  const [importManual,setImportManual]=useState(false);
   const [exporting,setExporting]=useState(false);
   const statusError=useNoticeText(state.settings.detect_transposition?null:state.transpose.error);
   function changeView(changes:Partial<SheetView>){
@@ -131,6 +130,19 @@ export default function Overlay({kind}:{kind:string}) {
   },[kind]);
   const piano=sheet.mode==="piano"?sheet.piano:undefined;
   if(piano)retainedPiano.current={content:piano,revision:sheet.revision??0};
+  const [savedHands,setSavedHands]=useState<{hash:string;revision:number}>();
+  useEffect(()=>{
+    if(kind!=="sheet")return;
+    const stop=listen<{hash:string;revision:number}>("piano-hands-changed",e=>setSavedHands(e.payload));
+    return()=>{void stop.then(f=>f());};
+  },[kind]);
+  useEffect(()=>{
+    if(!savedHands||busy)return;
+    setSavedHands(undefined);
+    if(piano?.hands?.hash===savedHands.hash&&piano.hands.revision<savedHands.revision){
+      void changeMode("piano",{track_ids:piano.track_ids,rhythm:piano.rhythm});
+    }
+  },[savedHands,busy,piano]);
   const [legacyScroll]=useState(api.legacyPageScroll);
   const {enabled:scrollEnabled,next:scrollDown,previous:scrollUp}=state.settings.page_scroll??legacyScroll;
   const scrollActive=kind==="sheet"&&scrollEnabled&&!busy&&!state.transpose.editing;
@@ -140,8 +152,8 @@ export default function Overlay({kind}:{kind:string}) {
     if(!scrollActive||!(direction>0?scrollDown:scrollUp)||document.hasFocus()&&document.activeElement?.matches("input:not([type=checkbox]),textarea,select,[contenteditable=true]"))return;
     const panel=piano?document.querySelector<HTMLElement>(".piano-score-scroll"):scroll.current;
     if(panel){
-      if(piano)panel.dispatchEvent(new Event("manual-scroll"));
-      turnPage(panel,direction);
+      if(piano)panel.dispatchEvent(new CustomEvent("manual-scroll",{detail:direction}));
+      else turnPage(panel,direction);
     }
   };
   useEffect(()=>{
@@ -177,14 +189,17 @@ export default function Overlay({kind}:{kind:string}) {
     return ()=>window.removeEventListener("keydown",keydown,true);
   },[scrollActive,scrollDown]);
   const midiFilename=sheet.source?.midi_filename??piano?.midi_filename;
-  const title=[piano?"Piano":"QWERTY",midiFilename&&displayName(midiFilename.replace(/\.(mid|midi)$/i,"")).trim()].filter(Boolean).join(" · ");
+  const sheetName=midiFilename??sheet.sheets_filename;
+  const title=[piano?"Piano":"QWERTY",sheetName&&displayName(sheetName.replace(/\.(mid|midi|txt)$/i,"")).trim()].filter(Boolean).join(" · ");
   async function changeMode(mode:"piano"|"qwerty",pianoOptions:PianoOptions={},filename=midiFilename){
     if(busy)return;
     if(!filename){if(mode==="piano")await openMidi();return;}
     const current=sheetRef.current;setBusy(true);setError("");
     try{
+      const previous=current.source?.settings??current.piano?.qwerty_settings??defaults;
+      const settings=filename===midiFilename?previous:generalSettings(previous);
       const value=await invoke<SheetContent>("generate_sheet",{midiFilename:filename,
-        settings:current.source?.settings??current.piano?.qwerty_settings??defaults,
+        settings:mode==="qwerty"&&settings.transpose_mode==="manual"?withManualGrouping(settings):settings,
         expectedRevision:filename===midiFilename?current.revision??null:null,
         ...(mode==="piano"?{pianoOptions}:{})});
       setSheet(p=>(value.revision??0)>=(p.revision??0)?value:p);
@@ -208,8 +223,15 @@ export default function Overlay({kind}:{kind:string}) {
       restoreScroll.current=null;
     }
   },[sheet,sheetIdentity]);
-  async function regenerate(changes:Values){const current=sheetRef.current;if(!current.source||busy)return false;setBusy(true);setError("");restoreScroll.current=scroll.current?.scrollTop??0;
-    try{const value=await invoke<SheetContent>("generate_sheet",{midiFilename:current.source.midi_filename,settings:{...current.source.settings,...changes},expectedRevision:current.revision??null});setSheet(p=>(value.revision??0)>=(p.revision??0)?value:p);return true;}
+  async function regenerate(changes:Values){const current=sheetRef.current;if(!current.source||busy||current.revision!==sheet.revision)return false;setBusy(true);setError("");restoreScroll.current=scroll.current?.scrollTop??0;
+    const settings={...current.source.settings,...changes};
+    const editing=Object.hasOwn(changes,"manual_transpose_points");
+    try{
+      if(editing&&!current.source.manual_token)throw new Error("Reopen the current MIDI before editing manual transposes.");
+      const value=await invoke<SheetContent>("generate_sheet",{midiFilename:current.source.midi_filename,
+        settings:settings.transpose_mode==="manual"?withManualGrouping(settings):generalSettings(settings),
+        expectedRevision:current.revision??null,...editing?{manualEdit:current.source.manual_token}:{}});
+      setSheet(p=>(value.revision??0)>=(p.revision??0)?value:p);return true;}
     catch(e){restoreScroll.current=null;setError(api.errorText(e));return false;}finally{setBusy(false);}
   }
   const sheetLines=useMemo(()=>sheet.text?sheet.text.split("\n"):[],[sheet.text]);
@@ -253,7 +275,7 @@ export default function Overlay({kind}:{kind:string}) {
   function removePoint(chord:number){void regenerate({manual_transpose_points:pitchPoints(points.filter(p=>p.chord!==chord))});}
   function inheritedValue(chord:number){return [...points].sort((a,b)=>a.chord-b.chord).filter(p=>p.chord<=chord).at(-1)?.value??0;}
   const canEditImport=!sheet.source&&!!sheet.line_chord_spans?.some(row=>row.length);
-  const transposeMode=String(sheet.source?.settings.transpose_mode??(canEditImport&&importManual?"manual":"none"));
+  const transposeMode=String(sheet.source?.settings.transpose_mode??(canEditImport&&sheet.original_text!=null?"manual":"none"));
   const manual=transposeMode==="manual";
   async function applyRange(first:number,last:number,value:number){
     if(sheet.source){
@@ -261,18 +283,28 @@ export default function Overlay({kind}:{kind:string}) {
       const updated=transposeRange(points,first,last,value,finalChord);
       return regenerate({manual_transpose_points:pitchPoints(updated)});
     }
-    if(busy||sheet.revision==null)return false;
+    return editImported({first,last,value});
+  }
+  async function editImported(changes:Values){
+    if(busy||sheet.revision==null||sheet.revision!==sheetRef.current.revision)return false;
     setBusy(true);setError("");setEditNotice("");restoreScroll.current=scroll.current?.scrollTop??0;
     try{
-      const result=await invoke<{sheet:SheetContent;folded:number}>("transpose_imported_sheet",{first,last,value,expectedRevision:sheet.revision});
+      const result=await invoke<{sheet:SheetContent;folded:number}>("transpose_imported_sheet",{...changes,expectedRevision:sheet.revision});
       setSheet(p=>(result.sheet.revision??0)>=(p.revision??0)?result.sheet:p);
       if(result.folded)setEditNotice(`Moved ${result.folded} ${result.folded===1?"note":"notes"} by octaves to fit the playable range.`);
       return true;
     }catch(e){restoreScroll.current=null;setError(api.errorText(e));return false;}
     finally{setBusy(false);}
   }
+  async function resetManual(){
+    try{
+      if(!await api.ask("Reset manual transposes for this song?"))return;
+      if(sheet.source)await regenerate({manual_transpose_points:[]});
+      else await editImported({action:"reset"});
+    }catch(e){setError(api.errorText(e));}
+  }
   const modeControl=<select aria-label="Transpose mode" title={!sheet.source&&!canEditImport?"Requires a VP text sheet or source MIDI":undefined} disabled={(!sheet.source&&!canEditImport)||busy} value={transposeMode}
-    onChange={e=>sheet.source?void regenerate({transpose_mode:e.target.value}):setImportManual(e.target.value==="manual")}>
+    onChange={e=>sheet.source?void regenerate({transpose_mode:e.target.value}):void editImported({action:e.target.value==="manual"?"manual":"original"})}>
     {Object.entries(transposeModes).filter(([value])=>sheet.source||value==="none"||value==="manual").map(([value,label])=><option key={value} value={value}>{label}</option>)}
   </select>;
   const viewOptions=<>
@@ -299,12 +331,13 @@ export default function Overlay({kind}:{kind:string}) {
     <div className="button-row monitor-controls" title={!bindingsReady?"Assign Up/Down in Transposer.":undefined}><button disabled={!status.armed||status.editing} onClick={()=>void command("previous")}>Previous</button><button disabled={!status.armed||status.editing} onClick={()=>void command("next")}>Next</button></div>
   </>:<>
     <div className="sheet-mode-switch" role="group" aria-label="Sheet format"><button aria-pressed={!piano} disabled={busy} onClick={()=>{if(piano)void changeMode("qwerty");}}>QWERTY</button>{state.settings.show_piano_button&&<button aria-pressed={!!piano} disabled={busy||!state.settings.show_converter} onClick={()=>{if(!piano)void changeMode("piano");}}>Piano</button>}{busy&&<span role="status">Working…</span>}</div>
-    {retainedPiano.current&&<Suspense fallback={piano?<p role="status">Loading piano viewer…</p>:null}><PianoSheet content={retainedPiano.current.content} revision={retainedPiano.current.revision} active={!!piano} zoom={zoom} onZoom={zoom=>changeView({zoom})} busy={busy} onOpen={()=>void openMidi()} onGenerate={options=>void changeMode("piano",options)} onError={setError} viewOptions={viewOptions}/></Suspense>}
+    {retainedPiano.current&&<Suspense fallback={piano?<p role="status">Loading piano viewer…</p>:null}><PianoSheet content={retainedPiano.current.content} revision={retainedPiano.current.revision} active={!!piano} busy={busy} onOpen={()=>void openMidi()} onGenerate={options=>void changeMode("piano",options)} onError={setError} viewOptions={viewOptions}/></Suspense>}
     {!piano&&<>
     <SheetTools text={sheet.image?"":sheet.text??""} image={!!sheet.image} colored={colored} onColored={colored=>changeView({colored})} centered={centered} onCentered={centered=>changeView({centered})} zoom={zoom} onZoom={zoom=>changeView({zoom})} onError={setError} hideLegend onSendTransposes={sendTransposes} busy={busy}
       onOpen={()=>void api.whilePaused(()=>open({multiple:false,filters:[{name:"Sheet",extensions:["txt","png","jpg","jpeg","webp"]}]}).then(path=>path&&invoke("overlay_sheet",{path,text:null}))).catch(e=>setError(api.errorText(e)))}
       onExport={()=>void exportImage()} exporting={exporting} showCopyTransposes={manual||transposeMode==="multi"}
       viewOptions={<>{viewOptions}<label><input type="checkbox" checked={followTransposer} onChange={e=>changeView({followTransposer:e.target.checked})}/> Follow Transposer</label></>}>
+      {manual&&<button aria-label="Reset manual transposes" title="Reset manual transposes" disabled={busy||(sheet.source?!points.length:sheet.text===sheet.original_text)} onClick={()=>void resetManual()}>Reset</button>}
       {modeControl}
     </SheetTools>
     {editNotice&&<p role="status">{editNotice}</p>}
@@ -316,7 +349,7 @@ export default function Overlay({kind}:{kind:string}) {
         const chord=sheet.source?.line_chord_map[i];
         if(!match||chord==null||chord<0)return null;
         return <strong className="sheet-transpose">Transpose by: <TransposeInput key={`${midiFilename}-${chord}`} className="sheet-transpose-input"
-          value={Number(match[1])} chord={chord} busy={busy} onCommit={value=>changePoint(chord,value)} onError={setError}/></strong>;
+          value={Number(match[1])} chord={chord} revision={sheet.revision} busy={busy} onCommit={value=>changePoint(chord,value)} onError={setError}/></strong>;
       }:undefined}
       lineAction={manual?i=>{const chord=sheet.source?.line_chord_map[i];const line=sheetLines[i]??"";if(chord==null||chord<0||!line.trim()||/^<!--/.test(line))return null;const exists=points.some(p=>p.chord===chord);if(/^Transpose by:/i.test(line))return exists?<button className="sheet-point-action" disabled={busy} aria-label={`Remove transpose at chord ${chord}`} onClick={()=>removePoint(chord)}>−</button>:null;return !exists?<button className="sheet-point-action" disabled={busy} aria-label={`Add transpose at chord ${chord}`} onClick={()=>changePoint(chord,inheritedValue(chord))}>+</button>:null;}:undefined}
     />:<div className="sheet-scroll" ref={scroll}>{sheet.image?<img alt="Piano sheet" src={sheet.image} style={{width:`${zoom*100}%`}}/>:<p className="muted">Open a sheet, or send one from Convert → Sheets.</p>}</div>}</>}

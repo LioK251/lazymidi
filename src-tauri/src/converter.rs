@@ -1,7 +1,9 @@
 mod assets;
 mod cuda;
 mod extension;
+mod hands;
 mod library;
+pub(crate) mod manual;
 mod score_download;
 mod service;
 mod worker;
@@ -104,7 +106,7 @@ fn spawn_managed(command: &mut Command) -> Result<ManagedProcess, String> {
         _job: job,
     })
 }
-fn root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+pub(super) fn root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     if let Some(path) = &app.state::<App>().smoke_path {
         return Ok(path.with_extension("converter"));
     }
@@ -199,6 +201,7 @@ fn approved(path: &str, method: &str) -> bool {
             "/api/settings",
             "/api/convert-to-sheets",
             "/api/piano-sheet",
+            "/api/piano-hands",
             "/api/youtube-cookies/clear",
         ]
         .contains(&base),
@@ -222,6 +225,15 @@ impl Converter {
         self.status.lock().map_err(msg)?.running = true;
         self.native = Some(service.clone());
         Ok(service)
+    }
+    pub(super) fn commit_score(&self, score: &mut Value) -> NativeResult<()> {
+        self.native
+            .as_ref()
+            .ok_or("Converter stopped.")?
+            .library
+            .lock()
+            .map_err(msg)?
+            .commit_score(score)
     }
     pub fn stop(&mut self) {
         self.cancel.store(true, Ordering::Release);
@@ -545,34 +557,52 @@ pub(crate) fn export_name(name: &str) -> String {
     name.to_owned()
 }
 #[tauri::command]
-pub async fn converter_export(app: tauri::AppHandle, id: String) -> Result<(), Error> {
+pub async fn converter_export(
+    app: tauri::AppHandle,
+    id: String,
+    split_hands: Option<bool>,
+) -> Result<(), Error> {
     tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
         use tauri_plugin_dialog::DialogExt;
+        let split = split_hands.unwrap_or(false);
         if !safe_name(&id)
-            || !["mid", "midi", "txt"].contains(
-                &Path::new(&id)
-                    .extension()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or(""),
+            || !matches!(
+                library::ext(Path::new(&id)).as_str(),
+                "mid" | "midi" | "txt"
             )
         {
             return Err("Invalid export ID.".into());
         }
-        let source = scoped_file(&root(&app)?.join("data/converted"), &id)?;
-        if let Some(path) = app
-            .dialog()
-            .file()
-            .set_file_name(export_name(&id))
-            .blocking_save_file()
-        {
+        let data = root(&app)?.join("data");
+        let source = scoped_file(&data.join("converted"), &id)?;
+        let mut name = export_name(&id);
+        let bytes = if split {
+            check_midi(&app, &id)?;
+            let bytes = library::read_limited(&source, 128 * 1024 * 1024)?;
+            let service = native(&app)?;
+            let settings = service
+                .library
+                .lock()
+                .map_err(msg)?
+                .hand_settings(&bytes)?
+                .1;
+            name = format!("{}_hands.mid", name.rsplit_once('.').unwrap().0);
+            Some(lazymidi_core::piano_sheet::split_midi(&bytes, &settings)?)
+        } else {
+            None
+        };
+        if let Some(path) = app.dialog().file().set_file_name(name).blocking_save_file() {
             let path = path.into_path().map_err(|e| e.to_string())?;
             let parent = path.parent().ok_or("Invalid export directory.")?;
             let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
-            std::io::copy(
-                &mut fs::File::open(source).map_err(|e| e.to_string())?,
-                &mut temp,
-            )
-            .map_err(|e| e.to_string())?;
+            if let Some(bytes) = bytes {
+                if path.canonicalize().is_ok_and(|p| p == source) {
+                    return Err("Choose a different filename to preserve the original MIDI.".into());
+                }
+                std::io::Write::write_all(&mut temp, &bytes).map_err(msg)?;
+            } else {
+                std::io::copy(&mut fs::File::open(source).map_err(msg)?, &mut temp).map_err(msg)?;
+            }
             temp.as_file().sync_all().map_err(|e| e.to_string())?;
             temp.persist(path).map_err(|e| e.to_string())?;
         }

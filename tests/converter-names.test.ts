@@ -5,6 +5,10 @@ import {displayName} from "../src/converter-api";
 
 it.each([
   ["Song_transkun.mid","Song.mid","Song_lazymidi.mid"],
+  ["A melody so beautiful it doesn't feel real_lazymidi","A melody so beautiful it doesn't feel real","A melody so beautiful it doesn't feel real_lazymidi"],
+  ["Song_LazyMidi_lazymidi.mid","Song.mid","Song_LazyMidi_lazymidi.mid"],
+  ["Song_lazymidi_2_hands.mid","Song_2_hands.mid","Song_lazymidi_2_hands.mid"],
+  ["Song_lazymidi_import_0123456789ab.midi","Song_import_0123456789ab.midi","Song_lazymidi_import_0123456789ab.midi"],
   ["Song_lazymidi.mid","Song.mid","Song_lazymidi.mid"],
   ["Song_lazymidi_2.mid","Song_2.mid","Song_lazymidi_2.mid"],
   ["Song_lazymidi","Song","Song_lazymidi"],

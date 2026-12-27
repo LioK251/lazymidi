@@ -1,11 +1,12 @@
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
 import {act,cleanup,fireEvent,render,screen,within} from "@testing-library/react";
 import {invoke} from "@tauri-apps/api/core";
+import {emit,listen} from "@tauri-apps/api/event";
 import Visualizer from "./Visualizer";
 let receive:(event:{payload:{revision:number;midi_filename:string;settings:Record<string,unknown>}})=>void=()=>{};
 let visibility:(event:{payload:boolean})=>void=()=>{};
 vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn(),convertFileSrc:(path:string)=>`http://converter.localhost/${path}`,isTauri:()=>false}));
-vi.mock("@tauri-apps/api/event",()=>({emit:vi.fn(),listen:vi.fn(async(name,fn)=>{if(name==="visualizer-visibility")visibility=fn;else if(name==="visualizer-content")receive=fn;return()=>{};})}));
+vi.mock("@tauri-apps/api/event",()=>({emit:vi.fn(async()=>{}),listen:vi.fn(async(name,fn)=>{if(name==="visualizer-visibility")visibility=fn;else if(name==="visualizer-content")receive=fn;return()=>{};})}));
 vi.mock("./backend",async()=>({...await vi.importActual<typeof import("./backend")>("./backend"),whilePaused:async(action:()=>Promise<unknown>)=>action()}));
 beforeEach(()=>{vi.mocked(invoke).mockImplementation(async(command,args)=>{
   if(command==="get_visualizer")return {revision:1,midi_filename:"first.mid",settings:{visualizer_style:"classic"}};
@@ -187,4 +188,29 @@ it('resets only the current background and allows an immediate save',async()=>{
   expect(invoke).not.toHaveBeenCalled();
   await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'Save appearance'}));});
   expect(invoke).toHaveBeenCalledWith('converter_request',expect.objectContaining({body:expect.objectContaining({visualizer_scenes:{sketch:{keyboard:'sketch',notes:'watercolor',sheet:true,sheet_style:'sketch',sheet_hit_color:'#ff66cc',mode:'theme'},classic:{mode:'solid'}}})}));
+});
+
+it("shares saved hand revisions and requests a split copy using the real filename",async()=>{
+  await act(async()=>{render(<Visualizer/>);});
+  const frame=screen.getByTitle("Piano visualizer") as HTMLIFrameElement;
+  const player=frame.contentWindow!;
+  const post=vi.spyOn(player,"postMessage");
+  fireEvent.load(frame);
+  const filename="A melody so beautiful it doesn't feel real_lazymidi.mid";
+  await act(async()=>{receive({payload:{revision:2,midi_filename:filename,settings:{}}});});
+  expect(document.querySelector(".window-label")?.textContent).toBe("Visualizer · A melody so beautiful it doesn't feel real");
+  const update={hash:"abc",revision:3};
+  const send=(data:unknown,origin=location.origin)=>window.dispatchEvent(new MessageEvent("message",{source:player,origin,data}));
+  const split={type:"converter-export-hands",filename};
+  await act(async()=>{
+    send(split,"https://other.example");
+    send({type:"converter-hands-saved",...update});
+  });
+  expect(emit).toHaveBeenCalledWith("piano-hands-changed",update);
+  expect(invoke).not.toHaveBeenCalledWith("converter_export",expect.anything());
+  await act(async()=>{send(split);});
+  expect(invoke).toHaveBeenCalledWith("converter_export",{id:filename,splitHands:true});
+  const notify=vi.mocked(listen).mock.calls.find(([event])=>event==="piano-split-changed")![1];
+  notify({id:1,event:"piano-split-changed",payload:update});
+  expect(post).toHaveBeenCalledWith({type:"converter-hands-changed",...update},location.origin);
 });

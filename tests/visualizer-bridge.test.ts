@@ -17,6 +17,40 @@ function bridge(channels=new Set<any>()){
   return {parent,window,context,send:(data:unknown,origin="http://localhost",source:unknown=parent)=>receive({data,origin,source})};
 }
 const path="/visualizer-backgrounds/"+"a".repeat(32)+".png";
+it("delivers the score hand map intact and accepts revision updates only from the parent",()=>{
+  const b=bridge();
+  const refreshPianoHands=vi.fn();
+  Object.assign(b.window,{refreshPianoHands});
+  const hands={hash:"song",revision:4,notes:[["8:3",1,66,0,480,"right"]]};
+  b.send({type:"converter-visualize",filename:"song.mid",midiBase64:"example",hands,settings:{},assetRoot:"/"});
+  expect(b.window.openPianoVisualizer).toHaveBeenCalledWith("song.mid","example",hands);
+  const update={type:"converter-hands-changed",hash:"song",revision:5};
+  b.send(update,"https://foreign.example");
+  b.send(update,"http://localhost",{});
+  b.send(update);
+  expect(refreshPianoHands).toHaveBeenCalledOnce();
+  expect(refreshPianoHands).toHaveBeenCalledWith(update);
+});
+it("broadcasts the native revision only after the correction has been saved",async()=>{
+  const b=bridge();
+  const post=b.parent.postMessage;
+  const write=()=>runInNewContext('window.pianoHands("song.mid",{hash:"song",revision:4,overrides:{"7:1":"left"}})',b.context);
+  const rejected=write();
+  expect(post).toHaveBeenLastCalledWith({type:"converter-fetch",id:1,path:"/api/piano-hands",
+    body:{midi_filename:"song.mid",hash:"song",revision:4,overrides:{"7:1":"left"}}},"http://localhost");
+  b.send({type:"converter-fetch-result",id:1,error:"Disk full"});
+  await expect(rejected).rejects.toThrow("Disk full");
+  expect(post).toHaveBeenCalledOnce();
+  const saved=write();
+  const map={hash:"song",revision:5,overrides:{"7:1":"left"},notes:[["7:1",0,52,0,480,"left"]]};
+  b.send({type:"converter-fetch-result",id:2,value:map});
+  await expect(saved).resolves.toEqual(map);
+  expect(post).toHaveBeenLastCalledWith({type:"converter-hands-saved",hash:"song",revision:5},"http://localhost");
+  const read=runInNewContext('window.pianoHands("song.mid")',b.context);
+  b.send({type:"converter-fetch-result",id:3,value:map});
+  await expect(read).resolves.toEqual(map);
+  expect(post.mock.calls.filter(([message])=>message.type==="converter-hands-saved")).toHaveLength(1);
+});
 it('seeks only the current score and accepts finite playback times from its parent',()=>{
   const b=bridge();b.send({type:'converter-visualize',revision:7,settings:{},assetRoot:'/'});
   b.send({type:'converter-seek',revision:7,time:5});

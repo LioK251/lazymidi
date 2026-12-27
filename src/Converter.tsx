@@ -7,8 +7,8 @@ import {SheetTools} from "./SheetText";
 import SheetRangeEditor,{TransposeInput} from "./SheetRangeEditor";
 
 import {listen} from "@tauri-apps/api/event";
-import {converterRequest,defaults,transposeModes,gamePoints,pitchPoints,visualizerSetting,displayName,transposeRange} from "./converter-api";
-import type {Point,Values,SheetContent} from "./converter-api";
+import {converterRequest,defaults,transposeModes,gamePoints,pitchPoints,visualizerSetting,displayName,transposeRange,generalSettings,grouping,withManualGrouping} from "./converter-api";
+import type {Point,Values,SheetContent,ManualTransposes} from "./converter-api";
 type RuntimeStatus={status:{running:boolean;installing:boolean;phase?:string|null;component?:string|null;received:number;total:number;error:string|null};components:{devices:string[];downloader:{version:string;channel:string}|null;javascript:string|null;youtube_cookies?:boolean};variants:string[];version:string;platform?:string};
 const deviceNames:Record<string,string>={cpu:"CPU",cuda:"NVIDIA CUDA",mps:"Apple Core ML"};
 const setupItems:Record<string,string>={model:"the piano model",downloader:"the link downloader",deno:"YouTube support"};
@@ -39,6 +39,9 @@ export default function Converter({active,showPiano=true,onError}:{active:boolea
   const [files,setFiles]=useState<MidiFile[]>([]);const [history,setHistory]=useState<History[]>([]);
   const [selected,setSelected]=useState("");const [search,setSearch]=useState("");
   const [page,setPage]=useState(0);
+  const [historyLimit,setHistoryLimit]=useState(50);
+  const refreshSequence=useRef(0);
+  const wasInactive=useRef(!active);
   const [searchPage,setSearchPage]=useState(0);
   const [url,setUrl]=useState("");
   const [jobId,setJobId]=useState<string|null>(null);const [job,setJob]=useState<Job|null>(null);
@@ -54,6 +57,8 @@ export default function Converter({active,showPiano=true,onError}:{active:boolea
   const [sheetColors,setSheetColors]=useState(true);const [sheetZoom,setSheetZoom]=useState(1);
   const [source,setSource]=useState("link");
   const [points,setPoints]=useState("[]");const [transpose,setTranspose]=useState(0);
+  const [legacyPoints,setLegacyPoints]=useState<Point[]>([]);
+  const [manual,setManual]=useState<ManualTransposes>();
   const [pointChord,setPointChord]=useState(0);
   const [busy,setBusy]=useState(false);const [message,setMessage]=useNotice();
   const [ready,setReady]=useState(false);const [loadError,setLoadError]=useState("");
@@ -61,7 +66,7 @@ export default function Converter({active,showPiano=true,onError}:{active:boolea
   const sheetRevision=useRef(0);const generation=useRef(0);
   const libraryScroll=useRef<HTMLDivElement>(null);
   async function run<T>(action:()=>Promise<T>):Promise<T|undefined>{pending.current++;setBusy(true);try{return await action();}catch(e){onError(api.errorText(e));}finally{setBusy(--pending.current>0);}}
-  async function refresh(){const [library,h]=await Promise.all([converterRequest<{midi_files:MidiFile[]}>("/api/midi-files"),converterRequest<History[]>("/api/history?limit=10000")]);setFiles(library.midi_files);setHistory(h);}
+  async function refresh(){const request=++refreshSequence.current;const [library,h]=await Promise.all([converterRequest<{midi_files:MidiFile[]}>("/api/midi-files"),converterRequest<History[]>("/api/history?limit=10000")]);if(request!==refreshSequence.current)return;setFiles(library.midi_files);setHistory(h);}
   const installing=!!runtime?.status.installing||setupSubmitting;
   useEffect(()=>{
     if(!api.desktop||(!active&&!installing))return;
@@ -92,21 +97,45 @@ export default function Converter({active,showPiano=true,onError}:{active:boolea
         const [library,h,saved]=await Promise.all([converterRequest<{midi_files:MidiFile[]}>("/api/midi-files"),converterRequest<History[]>("/api/history?limit=10000"),converterRequest<Values>("/api/settings")]);
         if(disposed)return;
         const mode=Object.hasOwn(transposeModes,String(saved.transpose_mode))?saved.transpose_mode:saved.auto_transpose===false?"none":saved.multi_transpose?"multi":"auto";
-        setFiles(library.midi_files);setHistory(h);setSettings({...defaults,...saved,transpose_mode:mode});
-        // Saved values shift MIDI pitches; the editor shows the opposite game transpose.
-        setPoints(JSON.stringify(gamePoints(saved)));setReady(true);
+        setFiles(library.midi_files);setHistory(h);setSettings({...defaults,...generalSettings(saved),transpose_mode:mode});
+        setLegacyPoints(gamePoints(saved));setReady(true);
       }catch(e){if(!disposed)setLoadError(api.errorText(e));}
     });
     return()=>{disposed=true;};
   },[retry]);
-  useEffect(()=>{if(!ready||!active)return;const update=()=>void run(refresh);window.addEventListener("focus",update);update();return()=>window.removeEventListener("focus",update);},[ready,active]);
+  useEffect(()=>{
+    if(!active)wasInactive.current=true;
+    if(!ready||!active)return;
+    const update=()=>void run(refresh);
+    if(wasInactive.current)update();
+    wasInactive.current=false;
+    window.addEventListener("focus",update);
+    return()=>window.removeEventListener("focus",update);
+  },[ready,active]);
   const selectedRef=useRef(selected);selectedRef.current=selected;
-  function chooseMidi(filename:string){selectedRef.current=filename;generation.current++;setSelected(filename);setPreviewSheet(undefined);}
-  useEffect(()=>{if(!jobId)return;let disposed=false;let timer:ReturnType<typeof setTimeout>;async function poll(){try{const s=await converterRequest<Job>(`/api/status/${jobId}`);if(disposed)return;setJob(s);if(["completed","error","cancelled"].includes(s.status)){setJobId(null);await refresh();if(s.midi_name)chooseMidi(s.midi_name);return;}}catch(e){if(!disposed)onError(api.errorText(e));}if(!disposed)timer=setTimeout(()=>void poll(),500);}void poll();return()=>{disposed=true;clearTimeout(timer);};},[jobId]);
+  function chooseMidi(filename:string){
+    selectedRef.current=filename;generation.current++;setSelected(filename);setPreviewSheet(undefined);
+    setSettings(generalSettings);setPoints("[]");setManual(undefined);
+  }
+  useEffect(()=>{
+    if(!selected||section!=="Sheets"||settings.transpose_mode!=="manual"||previewSheet||manual)return;
+    let disposed=false;
+    const request=generation.current;
+    void invoke<ManualTransposes>("manual_transposes",{midiFilename:selected}).then(saved=>{
+      if(disposed||request!==generation.current)return;
+      setManual(saved);
+      setSettings(s=>({...withManualGrouping(s),...saved.settings}));
+      setPoints(JSON.stringify(gamePoints(saved.settings)));
+    }).catch(e=>{if(!disposed&&request===generation.current)onError(api.errorText(e));});
+    return()=>{disposed=true;};
+  },[selected,section,settings.transpose_mode,previewSheet,manual]);
+  useEffect(()=>{if(!jobId)return;const startedAt=generation.current;let disposed=false;let timer:ReturnType<typeof setTimeout>;async function poll(){try{const s=await converterRequest<Job>(`/api/status/${jobId}`);if(disposed)return;setJob(s);if(["completed","error","cancelled"].includes(s.status)){setJobId(null);await refresh();if(s.midi_name&&generation.current===startedAt)chooseMidi(s.midi_name);return;}}catch(e){if(!disposed)onError(api.errorText(e));}if(!disposed)timer=setTimeout(()=>void poll(),500);}void poll();return()=>{disposed=true;clearTimeout(timer);};},[jobId]);
   function acceptSheet(value:SheetContent){
     if(value.source?.midi_filename!==selectedRef.current||(value.revision??0)<=sheetRevision.current)return;
     sheetRevision.current=value.revision??0;setPreviewSheet(value);
-    setSettings(s=>({...s,...value.source!.settings,always_open_float:s.always_open_float,compute_device:s.compute_device}));setPoints(JSON.stringify(gamePoints(value.source.settings)));
+    const {settings:next,manual_token}=value.source;
+    setManual(manual_token?{token:manual_token,settings:next}:undefined);
+    setSettings(s=>({...generalSettings(s),...next,always_open_float:s.always_open_float,compute_device:s.compute_device}));setPoints(JSON.stringify(gamePoints(next)));
   }
   useEffect(()=>{let disposed=false;let stop=()=>{};void listen<SheetContent>("sheet-content",e=>{if(!disposed)acceptSheet(e.payload);}).then(f=>{if(disposed)f();else stop=f;});return()=>{disposed=true;stop();};},[]);
   const openVisualizer=(filename:string)=>run(()=>invoke("open_visualizer",{midiFilename:filename}));
@@ -132,21 +161,39 @@ export default function Converter({active,showPiano=true,onError}:{active:boolea
     setMessage("YouTube cookies.txt cleared.");
   }
   function manualPoints(){const value=JSON.parse(points) as {chord:number;value:number}[];if(!Array.isArray(value)||value.some(p=>!p||!Number.isInteger(p.chord)||p.chord<0||!Number.isInteger(p.value)||p.value < -50||p.value>50))throw new Error("Manual points need a chord index and value from −50 to 50.");return value;}
-  function sheetSettings(overrides:Values={}){return {...settings,manual_transpose_points:pitchPoints(manualPoints()),...overrides};}
-  async function saveSettings(){const saved=sheetSettings();await converterRequest("/api/settings",Object.fromEntries(Object.entries(saved).filter(([key])=>!visualizerSetting(key))));setSettings(saved);setMessage("Converter settings saved.");}
-  async function generateSheet(overrides:Values={},filename=selected,expectedRevision:number|null=null){
+  async function saveSettings(){
+    const saved=Object.fromEntries(Object.entries(generalSettings(settings)).filter(([key])=>!visualizerSetting(key)));
+    await converterRequest("/api/settings",saved);setMessage("Converter settings saved.");
+  }
+  const groupingChanged=!!manual&&manual.settings.quantize!=null&&JSON.stringify(grouping(settings))!==JSON.stringify(grouping(manual.settings));
+  async function generateSheet(overrides:Values={},filename=selected,expectedRevision:number|null=null,fresh=false){
+    const mode=overrides.transpose_mode??settings.transpose_mode;
+    const editing=Object.hasOwn(overrides,"manual_transpose_points");
+    if(editing&&!manual?.token)throw new Error("Generate the current sheet before editing manual transposes.");
+    const current=fresh||mode!=="manual"?generalSettings(settings):settings;
+    const next={...mode==="manual"?withManualGrouping(current):current,...overrides};
     const request=++generation.current;
-    try{const value=await invoke<SheetContent>("generate_sheet",{midiFilename:filename,settings:sheetSettings(overrides),expectedRevision});
+    try{const value=await invoke<SheetContent>("generate_sheet",{midiFilename:filename,settings:next,expectedRevision,...editing?{manualEdit:manual!.token}:{}});
       if(request===generation.current){acceptSheet(value);return true;}
     }catch(e){if(request===generation.current&&selectedRef.current===filename)throw e;}
+  }
+  async function generateCurrent(){
+    if(settings.transpose_mode==="manual"){
+      const updated=manualPoints();
+      const saved=manual?gamePoints(manual.settings):[];
+      if(groupingChanged&&saved.length&&!await api.ask("Apply the saved transpose points to the new chord grouping? The same indices may now refer to different chords."))return;
+      if(selectedRef.current!==selected)return;
+      if((groupingChanged&&saved.length)||JSON.stringify(updated)!==JSON.stringify(saved))
+        return generateSheet({manual_transpose_points:pitchPoints(updated)},selected,previewSheet?.revision??null);
+    }
+    return generateSheet();
   }
   async function editPoints(edit:(points:Point[])=>Point[]){
     return !!await run(async()=>{
       const updated=edit(manualPoints());
-      if(!previewSheet?.source||previewSheet.revision==null){setPoints(JSON.stringify(updated));return true;}
-      if(Number(settings.quantize)!==Number(previewSheet.source.settings.quantize??defaults.quantize))
+      if(groupingChanged)
         throw new Error("Generate the sheet with the current chord grouping before selecting a range.");
-      return generateSheet({manual_transpose_points:pitchPoints(updated)},selected,previewSheet.revision);
+      return generateSheet({manual_transpose_points:pitchPoints(updated)},selected,previewSheet?.revision??null);
     });
   }
   function applyRange(first:number,last:number,value:number){
@@ -155,6 +202,12 @@ export default function Converter({active,showPiano=true,onError}:{active:boolea
   }
   function addPoint(chord:number){
     void editPoints(points=>[...points.filter(p=>p.chord!==chord),{chord,value:transpose}].sort((a,b)=>a.chord-b.chord));
+  }
+  function replacePoints(replacement:Point[]){
+    void run(async()=>{
+      if(!await api.ask(replacement.length?"Replace this song’s manual transposes with the legacy points?":"Reset manual transposes for this song?"))return;
+      if(selectedRef.current===selected)await generateSheet({manual_transpose_points:pitchPoints(replacement)},selected,previewSheet?.revision??null);
+    });
   }
   function openSheet(filename:string){chooseMidi(filename);void run(async()=>{
     if(settings.always_open_float)await api.openOverlay("sheet");
@@ -165,14 +218,19 @@ export default function Converter({active,showPiano=true,onError}:{active:boolea
       else setSection("Sheets");
     }
     if(selectedRef.current!==filename)return;
-    await generateSheet({},filename);
+    await generateSheet({},filename,null,true);
   });}
   function openPiano(filename:string){chooseMidi(filename);void run(async()=>{
     await api.openOverlay("sheet");
     if(selectedRef.current!==filename)return;
-    await invoke("generate_sheet",{midiFilename:filename,settings,pianoOptions:{},expectedRevision:null});
+    await invoke("generate_sheet",{midiFilename:filename,settings:generalSettings(settings),pianoOptions:{},expectedRevision:null});
   });}
-  function sheetOption(key:string,value:unknown){setting(key,value);if(sheet&&ready&&!busy)void run(()=>generateSheet({[key]:value}));}
+  function sheetOption(key:string,value:unknown){
+    if(settings[key]===value)return;
+    if(sheet&&ready&&!busy){void run(()=>generateSheet({[key]:value},selected,previewSheet?.revision??null));return;}
+    if(key==="transpose_mode"){setSettings(s=>({...generalSettings(s),transpose_mode:value}));setManual(undefined);setPoints("[]");}
+    else setting(key,value);
+  }
   const hasAudio=devices.length>0;
   const setupDevice=runtime?.variants.includes(preferredDevice)?preferredDevice:runtime?.variants[0];
   const setupBusy=setupSubmitting||!!runtime?.status.installing;
@@ -204,7 +262,8 @@ export default function Converter({active,showPiano=true,onError}:{active:boolea
     setCurrentPage(index);
     if(libraryScroll.current)libraryScroll.current.scrollTop=0;
   }
-  useEffect(()=>setSearchPage(0),[query]);
+  const matchingHistory=section!=="Library"?[]:!query?history:history.filter(h=>[h.video_title,h.midi_name].join(" ").toLowerCase().includes(query));
+  useEffect(()=>{setSearchPage(0);setHistoryLimit(50);},[query]);
   useEffect(()=>setPage(p=>Math.min(p,browsePages-1)),[browsePages]);
   useEffect(()=>setSearchPage(p=>Math.min(p,pages-1)),[pages]);
   let displayedPoints:{chord:number;value:number}[]=[];
@@ -272,11 +331,11 @@ export default function Converter({active,showPiano=true,onError}:{active:boolea
         <div className="converter-library-content" ref={libraryScroll}><div className="converter-library">{matchingFiles.slice(currentPage*24,(currentPage+1)*24).map(f=><article className="song-card" key={f.filename} aria-label={displayName(f.video_title||f.filename)}>
           <SongPreview title={displayName(f.video_title||f.filename)} thumbnail={f.thumbnail_url} disabled={!ready||busy} onClick={()=>void openVisualizer(f.filename)}/>
           <div className="song-card-info"><h2 title={displayName(f.video_title||f.filename)}>{displayName(f.video_title||f.filename)}</h2><small>{f.time_str} · {size(f.file_size)} · {f.source_type||"MIDI"}</small></div>
-          <div className="song-card-actions"><button disabled={!ready||busy} onClick={()=>openSheet(f.filename)}>Sheet</button><button onClick={()=>void exportFile(f.filename)}>Export</button>
+          <div className="song-card-actions"><button disabled={!ready||busy} onClick={()=>openSheet(f.filename)}>Sheet</button><button disabled={!ready||busy} onClick={()=>void exportFile(f.filename)}>Export</button>
             <button className="song-card-delete" disabled={!ready||busy} aria-label={`Delete ${displayName(f.filename)}`} onClick={()=>void run(async()=>{if(await api.ask(`Delete ${displayName(f.filename)} and its sheets from lazymidi?`)){await converterRequest("/api/history/delete",{midi_filename:f.filename});if(selected===f.filename)chooseMidi("");await refresh();}})}>×</button>
           </div>
         </article>)}</div>
-        {!matchingFiles.length&&<div className="converter-empty"><h2>{files.length?"No matching MIDI":"Your MIDI library is empty"}</h2><p>{files.length?"Try another search.":"Convert piano audio or import a MIDI to get started."}</p></div>}<details><summary>Conversion history ({history.length})</summary>{history.filter(h=>`${h.video_title} ${h.midi_name}`.toLowerCase().includes(search.toLowerCase())).map((h,i)=><div className="details-row converter-history-row" key={i}><span>{displayName(h.video_title||h.midi_name)}</span><small>{h.type} · {new Date(h.timestamp*1000).toLocaleString()}</small><button onClick={()=>void run(async()=>{if(await api.ask("Delete this history entry and associated output?")){await converterRequest("/api/history/delete",{timestamp:h.timestamp});if(selected===h.midi_name)chooseMidi("");await refresh();}})}>Delete</button></div>)}</details>
+        {!matchingFiles.length&&<div className="converter-empty"><h2>{files.length?"No matching MIDI":"Your MIDI library is empty"}</h2><p>{files.length?"Try another search.":"Convert piano audio or import a MIDI to get started."}</p></div>}<details><summary>Conversion history ({history.length})</summary>{matchingHistory.slice(0,historyLimit).map((h,i)=><div className="details-row converter-history-row" key={i}><span>{displayName(h.video_title||h.midi_name)}</span><small>{h.type} · {h.timestamp==null?"Unknown date":new Date(h.timestamp*1000).toLocaleString()}</small><button onClick={()=>void run(async()=>{if(await api.ask("Delete this history entry and associated output?")){await converterRequest("/api/history/delete",{timestamp:h.timestamp??null,midi_filename:h.midi_name,type:h.type??null});if(selected===h.midi_name)chooseMidi("");await refresh();}})}>Delete</button></div>)}{matchingHistory.length>historyLimit&&<button onClick={()=>setHistoryLimit(n=>n+50)}>Show more history</button>}</details>
         </div>
         {message&&<p role="status" className="help converter-library-status">{message}</p>}
         {pages>1&&<nav className="button-row library-pages" aria-label="Library pagination"><span>{currentPage*24+1}–{Math.min((currentPage+1)*24,matchingFiles.length)} of {matchingFiles.length}</span><button disabled={currentPage===0} onClick={()=>goToPage(currentPage-1)}>Previous</button><button disabled={currentPage===pages-1} onClick={()=>goToPage(currentPage+1)}>Next</button></nav>}
@@ -285,19 +344,22 @@ export default function Converter({active,showPiano=true,onError}:{active:boolea
       {section==="Sheets"&&<div className="split converter-workflow"><section className="primary-panel"><div className="section-heading"><h2>QWERTY sheet</h2><label className="toggle"><input type="checkbox" disabled={!ready||busy} checked={!!settings.always_open_float} onChange={e=>void run(()=>savePreference("always_open_float",e.target.checked))}/>Always open Float</label></div>
         <div className="segmented sheet-modes" role="group" aria-label="Transpose mode">{Object.entries(transposeModes).map(([value,label])=><button key={value} disabled={busy} aria-pressed={settings.transpose_mode===value} onClick={()=>sheetOption("transpose_mode",value)}>{label}</button>)}</div>
         <p className="help">{transposeHelp[settings.transpose_mode as keyof typeof transposeHelp]}</p>
-        <div className="button-row"><button className="primary" disabled={!ready||busy||!selected} onClick={()=>void run(()=>generateSheet())}>Generate</button><button disabled={!sheetId||busy} onClick={()=>void exportFile(sheetId)}>Export</button><button disabled={!sheet||busy} onClick={()=>void run(async()=>{await api.openOverlay("sheet");})}>Float sheet</button></div>
+        <div className="button-row"><button className="primary" disabled={!ready||busy||!selected} onClick={()=>void run(generateCurrent)}>Generate</button><button disabled={!sheetId||busy} onClick={()=>void exportFile(sheetId)}>Export</button><button disabled={!sheet||busy} onClick={()=>void run(async()=>{await api.openOverlay("sheet");})}>Float sheet</button></div>
         <SheetTools text={sheet} colored={sheetColors} onColored={setSheetColors} centered={!!settings.center_sheet_text} onCentered={v=>setting("center_sheet_text",v)} zoom={sheetZoom} onZoom={setSheetZoom} onError={onError}/>
         {sheet?<SheetRangeEditor revision={previewSheet?.revision} scrollClass="sheet-output" text={sheet} colored={sheetColors} centered={!!settings.center_sheet_text} zoom={sheetZoom}
           disabled={busy} onError={onError} chordSpans={settings.transpose_mode==="manual"&&previewSheet?.source?.settings.transpose_mode==="manual"?previewSheet.line_chord_spans:undefined} onApply={applyRange}
           lineAction={settings.transpose_mode==="manual"&&lineMap?i=>lineMap[i]!=null&&lineMap[i]>=0&&<button className="sheet-point-action" disabled={busy||!Number.isInteger(transpose)||Math.abs(transpose)>50} aria-label={`Add transpose at chord ${lineMap[i]}`} onClick={()=>addPoint(lineMap[i])}>+</button>:undefined}/>:<p className="muted">Choose a MIDI above, then Generate.</p>}
       </section><aside className="secondary-panel"><h2>Sheet settings</h2>
-        {settings.transpose_mode==="manual"&&<><div className="converter-options"><label className="field">Chord index (from 0)<input type="number" min="0" step="1" value={pointChord} onChange={e=>setPointChord(+e.target.value)}/></label><label className="field">Game transpose<input type="number" min="-50" max="50" step="1" value={transpose} onChange={e=>setTranspose(+e.target.value)}/></label></div><button disabled={busy||!Number.isInteger(pointChord)||pointChord<0||!Number.isInteger(transpose)||Math.abs(transpose)>50} onClick={()=>addPoint(pointChord)}>Add transpose point</button>
+        {settings.transpose_mode==="manual"&&<><div className="converter-options"><label className="field">Chord index (from 0)<input type="number" min="0" step="1" value={pointChord} onChange={e=>setPointChord(+e.target.value)}/></label><label className="field">Game transpose<input type="number" min="-50" max="50" step="1" value={transpose} onChange={e=>setTranspose(+e.target.value)}/></label></div><button disabled={!manual||busy||!Number.isInteger(pointChord)||pointChord<0||!Number.isInteger(transpose)||Math.abs(transpose)>50} onClick={()=>addPoint(pointChord)}>Add transpose point</button>
+          <button disabled={!manual||busy||!displayedPoints.length} onClick={()=>replacePoints([])}>Reset manual transposes</button>
           {displayedPoints.map((point,i)=><div className="details-row transpose-point" key={`${selected}-${point.chord}-${i}`}><span>Chord {point.chord}</span>
-            {previewSheet?<TransposeInput value={point.value} chord={point.chord} busy={busy} onError={onError}
-              onCommit={value=>editPoints(points=>points.map((p,n)=>n===i?{...p,value}:p))}/>:
-              <input aria-label={`Game transpose at chord ${point.chord}`} type="number" min="-50" max="50" step="1" value={point.value} onChange={e=>setPoints(JSON.stringify(displayedPoints.map((p,n)=>n===i?{...p,value:+e.target.value}:p)))}/>}
+            <TransposeInput value={point.value} chord={point.chord} revision={previewSheet?.revision} busy={busy} onError={onError}
+              onCommit={value=>editPoints(points=>points.map((p,n)=>n===i?{...p,value}:p))}/>
             <button className="sheet-point-action" disabled={busy} aria-label={`Remove point ${i+1}`} onClick={()=>void editPoints(points=>points.filter((_,n)=>n!==i))}>×</button></div>)}
-          <details className="converter-advanced"><summary>Advanced point import</summary><label className="field">Manual points (chord / value JSON)<textarea value={points} onChange={e=>setPoints(e.target.value)}/></label></details></>}
+          <details className="converter-advanced"><summary>Advanced point import</summary>
+            {!!legacyPoints.length&&<button disabled={!manual||busy} onClick={()=>replacePoints(legacyPoints)}>Import legacy points</button>}
+            <label className="field">Manual points (chord / value JSON)<textarea disabled={!manual||busy} value={points} onChange={e=>setPoints(e.target.value)} onBlur={()=>{if(manual&&points!==JSON.stringify(gamePoints(manual.settings)))void run(generateCurrent);}}/></label>
+          </details></>}
         <div className="sheet-timing"><h3>Tempo & timing</h3>
           <label className="toggle"><input type="checkbox" disabled={busy} checked={!!settings.show_bpm_changes_as_comments} onChange={e=>sheetOption("show_bpm_changes_as_comments",e.target.checked)}/>Show BPM & tempo changes</label>
           <label className="toggle"><input type="checkbox" disabled={busy} checked={!!settings.show_tempo_timing_marks} onChange={e=>sheetOption("show_tempo_timing_marks",e.target.checked)}/>Show timing markers</label>

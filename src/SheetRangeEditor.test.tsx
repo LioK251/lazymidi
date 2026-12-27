@@ -1,9 +1,21 @@
 import {afterEach,expect,it,vi} from "vitest";
 import {act,cleanup,fireEvent,render,screen} from "@testing-library/react";
-import SheetRangeEditor from "./SheetRangeEditor";
+import SheetRangeEditor,{TransposeInput} from "./SheetRangeEditor";
 import {transposeRange} from "./converter-api";
 
 afterEach(cleanup);
+
+it("does not commit a pending edit against a newer sheet revision",()=>{
+  const onCommit=vi.fn();
+  const field=(revision:number,value:number)=><TransposeInput chord={5} busy={false} revision={revision} value={value} onCommit={onCommit} onError={vi.fn()}/>;
+  const view=render(field(1,8));
+  const input=screen.getByLabelText<HTMLInputElement>("Game transpose at chord 5");
+  fireEvent.change(input,{target:{value:"-2"}});
+  view.rerender(field(2,4));
+  expect(input.value).toBe("4");
+  fireEvent.blur(input);
+  expect(onCommit).not.toHaveBeenCalled();
+});
 
 const props={
   text:"[we] - r\nt-y",

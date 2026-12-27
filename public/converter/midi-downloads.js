@@ -42,9 +42,9 @@
       await ensureLibrary();
       const midi = new Midi(buffer);
       const helpers = window.PianoEnhancements;
-      const estimates = helpers.estimateHands(helpers.describeNotes(midi));
-      const corrections = helpers.readOverrides(await helpers.storageKey(buffer), estimates);
-      save(buffer, midi, { ...estimates, ...corrections }, filename);
+      const assignments = await window.pianoHands(filename);
+      const {hands} = helpers.matchHands(helpers.describeNotes(midi), assignments.notes);
+      save(buffer, midi, hands, filename);
     } catch (error) {
       if (typeof showAlert === 'function') showAlert(error.message, 'MIDI download failed');
       else window.alert(error.message);

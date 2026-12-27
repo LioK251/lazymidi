@@ -35,7 +35,7 @@
   let midiArrayBuffer = null;
   let handEstimates = {};
   let handOverrides = {};
-  let handStorageKey = '';
+  let handMap = null, sourceNotes = {}, savingHands = false;
   let selectedNoteId = null;
   let noteHitboxes = [];
   let editingHands = false;
@@ -105,14 +105,45 @@
     clearTimeout(noticeTimer);tool('tools-status').textContent=message;
     if(message&&!persistent)noticeTimer=setTimeout(()=>{tool('tools-status').textContent='';},10000);
   };
-  function handFor(note) { return handOverrides[note.id] || handEstimates[note.id]; }
-  function currentHands() { return Object.assign({}, handEstimates, handOverrides); }
+  function handFor(note) { return handEstimates[note.id]; }
+  function currentHands() { return handEstimates; }
   let sheetLayout;
-  function persistHands() {
+  function applyHands(map) {
+    handMap = map;
+    const matched = enhancements.matchHands(allNotes, map.notes);
+    handEstimates = matched.hands;
+    sourceNotes = matched.sources;
+    handOverrides = map.overrides || {};
     sheetLayout = null;
-    try { localStorage.setItem(handStorageKey, JSON.stringify(handOverrides)); }
-    catch (_) { toolStatus('Correction applied, but browser storage is full or unavailable.'); }
   }
+  async function persistHands(overrides) {
+    if (!handMap || savingHands) return;
+    const revision = openRevision;
+    savingHands = true;
+    setToolsBusy(true);
+    if (isPlaying && !isPaused) pausePlayback();
+    try {
+      const map = await window.pianoHands(currentFilename, {hash:handMap.hash, revision:handMap.revision, overrides});
+      if (revision !== openRevision || map.revision <= handMap.revision) return;
+      applyHands(map);
+      if (editingHands) refreshNoteChoices();
+    } catch (error) {
+      if (revision === openRevision) toolStatus('Hand correction was not saved. ' + error.message);
+    } finally {
+      if (revision === openRevision) { savingHands = false; setToolsBusy(false); }
+    }
+  }
+  window.refreshPianoHands = async ({hash, revision}) => {
+    if (!handMap || handMap.hash !== hash || handMap.revision >= revision) return;
+    const song = openRevision;
+    try {
+      const updated = await window.pianoHands(currentFilename, {hash});
+      if (openRevision !== song || updated.revision <= handMap.revision) return;
+      if (isPlaying && !isPaused) pausePlayback();
+      applyHands(updated);
+      if (editingHands) refreshNoteChoices();
+    } catch (error) { if (song === openRevision) toolStatus(error.message); }
+  };
   function selectNote(id) {
     selectedNoteId = id;
     const note = allNotes.find(n => n.id === id);
@@ -129,7 +160,11 @@
     const selector = tool('note-select');
     selector.replaceChildren();
     const time = currentPlayTime();
-    const nearby = allNotes.filter(n => n.piano && n.end >= time - 0.1).slice(0, 150);
+    const nearby = [];
+    for (let i = lowerBoundByStart(time - maxNoteDuration - 0.1); i < allNotes.length && nearby.length < 150; i++) {
+      const n = allNotes[i];
+      if (sourceNotes[n.id] && n.end >= time - 0.1) nearby.push(n);
+    }
     nearby.forEach(note => selector.add(new Option(`${note.start.toFixed(2)}s · MIDI ${note.midi} · ${handFor(note)}`, note.id)));
     if (nearby.length) selectNote(nearby.some(n => n.id === selectedNoteId) ? selectedNoteId : nearby[0].id);
     else selectedNoteId = null;
@@ -172,15 +207,21 @@
     if (editingHands) refreshNoteChoices();
     resizeCanvas();
   });
+  tool('export-hands')?.addEventListener('click', () => {
+    if (handMap && !savingHands) parent.postMessage({type:'converter-export-hands', filename:currentFilename}, location.origin);
+    else toolStatus('No hand assignments are available to export.');
+  });
   tool('note-select').addEventListener('change', event => selectNote(event.target.value));
   ['left', 'right', 'auto'].forEach(hand => tool('assign-' + hand).addEventListener('click', () => {
-    if (!selectedNoteId) return;
-    if (hand === 'auto') delete handOverrides[selectedNoteId];
-    else handOverrides[selectedNoteId] = hand;
-    persistHands(); selectNote(selectedNoteId);
+    const source = sourceNotes[selectedNoteId];
+    if (!source) return;
+    const next = {...handOverrides};
+    if (hand === 'auto') delete next[source];
+    else next[source] = hand;
+    void persistHands(next);
   }));
   tool('reset-hands').addEventListener('click', () => {
-    handOverrides = {}; persistHands(); refreshNoteChoices();
+    void persistHands({});
   });
   canvas.addEventListener('click', event => {
     if (!editingHands) return;
@@ -377,6 +418,17 @@
     void saveSheetsSettings({...loadSheetsSettingsSync(), visualizer_volume: previousVolume, visualizer_muted: volume === 0});
   }
   if (volumeSlider) {
+    volumeSlider.closest('.pv-volume-group')?.addEventListener('wheel', event => {
+      if (!event.deltaY || event.ctrlKey || event.metaKey || volumeSlider.disabled) return;
+      event.preventDefault();
+      // A wheel notch changes volume by 5%. Scale small trackpad movements proportionally.
+      const step = event.deltaMode === 0 ? clamp(event.deltaY, -100, 100) / 100 : Math.sign(event.deltaY);
+      const next = clamp01(Number((volumeSlider.valueAsNumber - step * 0.05).toFixed(3)));
+      if (next === volumeSlider.valueAsNumber) return;
+      volumeSlider.valueAsNumber = next;
+      setVolume(next);
+      saveVolume();
+    }, {passive:false});
     volumeSlider.addEventListener('change', saveVolume);
     volumeSlider.addEventListener('input', () => setVolume(parseFloat(volumeSlider.value)));
   }
@@ -604,7 +656,7 @@
   }
 
   // ─── MIDI parsing ────────────────────────────────────────────────────
-  async function loadMidi(filename, revision, midiBase64) {
+  async function loadMidi(filename, revision, midiBase64, assignments) {
     showLoading('Fetching MIDI...', 5);
     if (typeof Midi === 'undefined') throw new Error('@tonejs/midi not loaded');
 
@@ -617,10 +669,17 @@
       if (!res.ok) throw new Error('MIDI fetch failed: ' + res.status);
       buffer = await res.arrayBuffer();
     }
-    const storageKey = await enhancements.storageKey(buffer);
+    const storageKey = assignments ? null : await enhancements.storageKey(buffer);
+    if (!assignments && window.pianoHands) {
+      const fingerprint = storageKey.split(':')[1];
+      try {
+        assignments = await window.pianoHands(filename, fingerprint.length === 64 ? {hash:fingerprint} : {});
+      } catch (error) {
+        if (revision === openRevision) toolStatus('Hand analysis unavailable. ' + error.message);
+      }
+    }
     if (revision !== openRevision) return;
     midiArrayBuffer = buffer;
-    handStorageKey = storageKey;
     const midiObj = new Midi(cloneMidiBuffer());
 
     midi = midiObj;
@@ -649,7 +708,6 @@
           ticks: n.ticks,
           durationTicks: n.durationTicks,
           piano: !track.instrument.percussion && track.instrument.number < 8,
-          namedHand: enhancements.namedHand(track.name),
           start,
           end,
           releaseEnd: end,
@@ -696,15 +754,23 @@
     applySustainPedalToNotes(totalDuration);
 
     allNotes.sort((a, b) => a.start - b.start);
-    handEstimates = enhancements.estimateHands(allNotes);
-    handOverrides = enhancements.readOverrides(handStorageKey, handEstimates);
+    if (assignments) {
+      applyHands(assignments);
+      if (storageKey && !assignments.revision) {
+        const old = enhancements.readOverrides(storageKey, handEstimates);
+        if (Object.keys(old).length) {
+          await persistHands(Object.fromEntries(Object.entries(old).map(([id,hand]) => [sourceNotes[id],hand])));
+          if (revision !== openRevision) return;
+        }
+      }
+    }
     selectedNoteId = null;
     allCCEvents.sort((a, b) => a.time - b.time);
     pitchBendEvents.sort((a, b) => a.time - b.time);
     maxNoteDuration = 0;
     allNotes.forEach(note => {
       totalDuration = Math.max(totalDuration, note.releaseEnd);
-      maxNoteDuration = Math.max(maxNoteDuration, note.end - note.start);
+      maxNoteDuration = Math.max(maxNoteDuration, note.releaseEnd - note.start);
     });
 
     // Always render a full 88-key piano, from A0 to C8.
@@ -793,14 +859,14 @@
 
   function startLitePlayer(offset) {
     stopLitePlayer();
-    let nextNote = 0;
+    let nextNote = lowerBoundByStart(offset - maxNoteDuration);
     const startedAt = audioCtx.currentTime;
     const schedule = () => {
       const horizon = offset + audioCtx.currentTime - startedAt + 0.18;
       while (nextNote < allNotes.length && allNotes[nextNote].start <= horizon) {
         const note = allNotes[nextNote++];
         const hand = note.hand || handFor(note);
-        if (!handEnabled[hand] || note.releaseEnd <= offset || note.velocity <= 0) continue;
+        if (handEnabled[hand] === false || note.channel === 9 || note.releaseEnd <= offset || note.velocity <= 0) continue;
         const begins = Math.max(audioCtx.currentTime, startedAt + note.start - offset);
         const ends = Math.max(begins + 0.02, startedAt + note.releaseEnd - offset);
         const {oscillator, envelope} = scheduleBasicVoice(audioCtx, gainNode, note, begins, ends);
@@ -1075,7 +1141,7 @@
       gain.gain.value = volume;
       gain.connect(context.destination);
       for (const note of allNotes) {
-        if (note.velocity <= 0 || !handEnabled[note.hand || handFor(note)]) continue;
+        if (note.velocity <= 0 || note.channel === 9 || handEnabled[note.hand || handFor(note)] === false) continue;
         scheduleBasicVoice(context, gain, note, note.start, Math.max(note.start + 0.02, note.releaseEnd));
       }
       return await context.startRendering();
@@ -1116,7 +1182,7 @@
     const frameSize = getVideoSize();
     if (!frameSize) return;
     const codec = await exporter.offlineVideoCodec(frameSize.bitmapWidth, frameSize.bitmapHeight, totalDuration, audioCtx.sampleRate, job.format);
-    if (!codec) return;
+    if (!codec) { toolStatus('Offline encoding unavailable. Switching to real-time recording.', true); return; }
     const notice = job.format === 'mp4' && codec !== 'avc' ? 'MP4 unavailable. Using WebM. ' : '';
     signal.throwIfAborted();
     if (mode === 'image' && scene.media_url) await sceneMedia?.decode();
@@ -1202,19 +1268,13 @@
     renderFrame();
   };
 
-  function closeModal() {
-    offlineRender?.controller.abort();
-    if (recording) finishVideoRender(true);
-    stopPlayback();
-    if (sceneMedia?.tagName === 'VIDEO') sceneMedia.pause();
-    if (animFrameId) { cancelAnimationFrame(animFrameId); animFrameId = null; }
-    modal.classList.add('hidden');
-  }
-  modal.addEventListener('click', e => { if (e.target === modal) closeModal(); });
   document.addEventListener('keydown', e => {
     if (modal.classList.contains('hidden')) return;
     if (e.key === 'Escape') {
-      closeModal();
+      if (offlineRender) offlineRender.controller.abort();
+      else if (recording) finishVideoRender(true);
+      else if (editingHands) tool('edit-hands').click();
+      return;
     }
     if (recording || offlineRender) return;
     if (e.target.closest('input, select, button, textarea, [contenteditable="true"]')) return;
@@ -1678,7 +1738,7 @@
       ctx.save();if(ghosted)ctx.globalAlpha=0.2;
       artwork.note(ctx, noteStyle, nx, topY, nw, nh, artwork.keyColor(col,kl.isBlack), note.velocity, isActive, i, motion);
       ctx.restore();
-      if (editingHands && note.piano && botY >= 0 && topY <= playheadY) {
+      if (editingHands && sourceNotes[note.id] && botY >= 0 && topY <= playheadY) {
         noteHitboxes.push({ id: note.id, x: nx, y: Math.max(0, topY), w: nw, h: Math.min(botY, playheadY) - Math.max(0, topY) });
         if (note.id === selectedNoteId) {
           ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.strokeRect(nx, topY, nw, nh);
@@ -1865,7 +1925,7 @@
   }
 
   // ─── Public API ──────────────────────────────────────────────────────
-  window.openPianoVisualizer = async function (midiFilename, midiBase64) {
+  window.openPianoVisualizer = async function (midiFilename, midiBase64, assignments) {
     if (!modal || !canvas) { console.error('Piano visualizer DOM not found'); return; }
     playbackChannel?.postMessage('claim');
     const revision = ++openRevision;
@@ -1877,8 +1937,13 @@
     if (recording) finishVideoRender(true);
 
     currentFilename = midiFilename;
+    savingHands = false;
     lastClock = '';
-    handEnabled.left = true; handEnabled.right = true; updateHandToggles();
+    if (!scoreMode || !assignments?.hash || assignments.hash !== handMap?.hash) {
+      handEnabled.left = true;
+      handEnabled.right = true;
+    }
+    updateHandToggles();
     setToolsBusy(true);
     crayonTime = 0;
     const saved = loadSheetsSettingsSync();
@@ -1892,6 +1957,7 @@
     stopPlayback();
     if (animFrameId) { cancelAnimationFrame(animFrameId); animFrameId = null; }
     allNotes = []; allCCEvents = []; pitchBendEvents = []; midiArrayBuffer = null; midi = null;
+    handMap = null; handEstimates = {}; sourceNotes = {}; handOverrides = {};
     updateSoundFontControl();
     minNote = PIANO_MIN_NOTE;
     maxNote = PIANO_MAX_NOTE;
@@ -1908,7 +1974,7 @@
       if (sfSelect) await loadSoundFontList();
       if (revision !== openRevision) return;
 
-      await loadMidi(midiFilename, revision, midiBase64);
+      await loadMidi(midiFilename, revision, midiBase64, assignments);
       if (revision !== openRevision) return;
       resizeCanvas();
 

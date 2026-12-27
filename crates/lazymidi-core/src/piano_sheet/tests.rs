@@ -45,6 +45,58 @@ fn standard(bytes: &[u8]) -> PianoSheet {
 }
 
 #[test]
+fn readable_keeps_repeated_attacks_triplets_and_an_independent_sustain() {
+    let mut track = vec![meta(0, 3, b"Right hand")];
+    track.extend(events(
+        &[
+            (0, 1440, 64),
+            (0, 260, 72),
+            (240, 510, 74),
+            (480, 600, 75),
+            (600, 720, 75),
+            (720, 840, 75),
+            (840, 960, 75),
+            (960, 1120, 76),
+            (1120, 1280, 77),
+            (1280, 1440, 78),
+            (1440, 1500, 80),
+            (1500, 1560, 80),
+            (1560, 1620, 80),
+            (1620, 1680, 80),
+        ],
+        0,
+    ));
+    let bytes = file(480, vec![track]);
+    let score = generate(&bytes, "test.mid", None, 60, "readable").unwrap();
+    let xml = score.metadata["musicxml"].as_str().unwrap();
+    assert_eq!(xml.matches("<pitch>").count(), 14);
+    assert_eq!(xml.matches("<actual-notes>3").count(), 3);
+    assert_eq!(xml.matches("<type>32nd</type>").count(), 4);
+    assert!(xml.contains("<type>half</type><dot/>"));
+    assert_eq!(score.playback, bytes);
+}
+
+#[test]
+fn readable_observes_the_key_and_condenses_visible_tempo_fluctuations() {
+    let mut track = vec![
+        meta(0, 0x59, &[7, 0]),
+        meta(0, 0x51, &[7, 161, 32]),
+        meta(240, 0x51, &[7, 161, 32]),
+        meta(480, 0x51, &[7, 161, 33]),
+        meta(960, 0x51, &[11, 113, 176]),
+    ];
+    track.extend(events(&[(0, 480, 60), (480, 960, 65), (960, 1440, 67)], 0));
+    let bytes = file(480, vec![track]);
+    let score = generate(&bytes, "test.mid", None, 60, "readable").unwrap();
+    let xml = score.metadata["musicxml"].as_str().unwrap();
+    assert!(xml.contains("<step>B</step><alter>1</alter><octave>3</octave>"));
+    assert!(xml.contains("<step>E</step><alter>1</alter><octave>4</octave>"));
+    assert_eq!(xml.matches("<metronome>").count(), 2);
+    assert_eq!(xml.matches("<sound tempo=").count(), 4);
+    assert_eq!(score.playback, bytes);
+}
+
+#[test]
 fn tracks_conductor_and_exact_playback() {
     let mut piano = events(
         &[
@@ -179,4 +231,112 @@ fn rejects_invalid_files_tracks_and_unreleased_notes() {
         .err()
         .unwrap()
         .contains("without releases"));
+}
+
+#[test]
+fn song_titles_hide_only_converter_suffixes() {
+    assert_eq!(
+        score_title("A melody so beautiful it doesn't feel real_lazymidi.mid"),
+        "A melody so beautiful it doesn't feel real"
+    );
+    assert_eq!(
+        score_title("Piano_TRANSKUN_LazyMidi_2_hands.midi"),
+        "Piano_2_hands"
+    );
+    assert_eq!(
+        score_title("Piano_lazymidi_remix.mid"),
+        "Piano_lazymidi_remix"
+    );
+    assert_eq!(
+        score_title("Piano_lazymidi_import_abcdef012345.mid"),
+        "Piano_import_abcdef012345"
+    );
+}
+
+#[test]
+fn assignments_are_stable_through_filtering_and_manual_crossings() {
+    let mut left = vec![meta(0, 3, b"Piano_L.H.")];
+    left.extend(events(&[(0, 240, 72), (240, 480, 72)], 0));
+    let mut right = vec![meta(0, 3, b"R.H.")];
+    right.extend(events(&[(0, 480, 48)], 1));
+    let bytes = file(480, vec![left, right]);
+    let mut prefs = HandSettings::default();
+    let map = analyze(&bytes, &prefs).unwrap();
+    assert_eq!(map[0], json!(["0:1", 0, 72, 0, 240, "left"]));
+    assert_eq!(map[1], json!(["0:3", 0, 72, 240, 480, "left"]));
+    assert_eq!(map[2][5], "right");
+    prefs.overrides.insert("0:3".into(), Hand::Right);
+    let full = analyze(&bytes, &prefs).unwrap();
+    assert_eq!(full[1][5], "right");
+    let score = generate_with_hands(
+        &bytes,
+        "Piano_lazymidi.mid",
+        Some(&["0:0".into()]),
+        &prefs,
+        "readable",
+    )
+    .unwrap();
+    assert_eq!(score.metadata["hands"]["notes"], json!([map[0], full[1]]));
+    let xml = score.metadata["musicxml"].as_str().unwrap();
+    assert!(xml.contains("<work-title>Piano</work-title>"));
+    assert!(xml.contains("<staff>2</staff>"));
+    assert!(xml.contains("<staff>1</staff>"));
+}
+
+#[test]
+fn split_preserves_pedal_timing_and_non_piano_tracks_once() {
+    let mut piano = vec![
+        meta(0, 0x51, &[7, 161, 32]),
+        ch(0, 0xb0, &[64, 127]),
+        ch(600, 0xb0, &[64, 0]),
+    ];
+    piano.extend(events(&[(0, 480, 36), (26, 480, 71), (240, 480, 79)], 0));
+    let mut other = vec![ch(0, 0xc1, &[48])];
+    other.extend(events(&[(23, 460, 55)], 1));
+    let bytes = file(480, vec![piano, other.clone()]);
+    let mut prefs = HandSettings::default();
+    let map = analyze(&bytes, &prefs).unwrap();
+    assert_eq!(map.as_array().unwrap().len(), 3);
+    assert_eq!(map[0][5], "left");
+    assert_eq!(map[1][5], "right");
+    prefs
+        .overrides
+        .insert(map[1][0].as_str().unwrap().to_owned(), Hand::Left);
+    let result = Smf::parse(&split_midi(&bytes, &prefs).unwrap()).unwrap();
+    let input = Smf::parse(&bytes).unwrap();
+    assert_eq!(result.format, 1);
+    assert_eq!(result.tracks.len(), 4);
+    assert_eq!(result.tracks[3], input.tracks[1]);
+    assert_eq!(
+        result.tracks[0],
+        vec![meta(0, 0x51, &[7, 161, 32]), meta(600, 0x2f, &[])]
+    );
+    assert_eq!(result.tracks[1][0], meta(0, 3, b"Right Hand"));
+    assert_eq!(result.tracks[1][1], ch(240, 0x90, &[79, 80]));
+    assert_eq!(result.tracks[2][0], meta(0, 3, b"Left Hand"));
+    assert_eq!(result.tracks[2][1], ch(0, 0xb0, &[64, 127]));
+    assert_eq!(result.tracks[2][3], ch(26, 0x90, &[71, 80]));
+    assert_eq!(result.tracks[2][5], ch(480, 0x80, &[71, 0]));
+    assert_eq!(result.tracks[2][6], ch(600, 0xb0, &[64, 0]));
+    let split = result.write().unwrap();
+    for selected in ["1:0", "2:0"] {
+        let score = generate(
+            &split,
+            "hands.mid",
+            Some(&[selected.into()]),
+            60,
+            "readable",
+        )
+        .unwrap();
+        let playback = Smf::parse(&score.playback).unwrap();
+        let pedals: Vec<_> = playback
+            .tracks
+            .iter()
+            .flatten()
+            .filter(|e| matches!(e.kind, EventKind::Channel { status: 0xb0, .. }))
+            .cloned()
+            .collect();
+        assert_eq!(pedals, [ch(0, 0xb0, &[64, 127]), ch(600, 0xb0, &[64, 0])]);
+    }
+    assert!(split_midi(&file(480, vec![other]), &prefs).is_err());
 }

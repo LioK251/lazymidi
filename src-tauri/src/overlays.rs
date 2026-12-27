@@ -1,4 +1,5 @@
 use crate::commands::{App, Error};
+use crate::converter::manual;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::Ordering;
@@ -368,21 +369,32 @@ pub fn get_sheet(app: tauri::State<App>) -> serde_json::Value {
     app.sheet.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ImportedAction {
+    Manual,
+    Original,
+    Reset,
+}
+
 #[tauri::command]
 pub async fn transpose_imported_sheet(
     app: tauri::AppHandle,
     expected_revision: u64,
-    first: usize,
-    last: usize,
-    value: i32,
+    action: Option<ImportedAction>,
+    first: Option<usize>,
+    last: Option<usize>,
+    value: Option<i32>,
 ) -> Result<serde_json::Value, Error> {
     tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
         let state = app.state::<App>();
-        let (generation, text) = {
+        let (generation, current, original) = {
             let stored = state.sheet.lock().map_err(|_| "Sheet unavailable.")?;
             if stored["revision"].as_u64() != Some(expected_revision)
                 || !stored["source"].is_null()
                 || stored["line_chord_spans"].is_null()
+                || (stored["original_text"].is_null()
+                    && !matches!(action, Some(ImportedAction::Manual)))
             {
                 return Err("Sheet changed. Retry using the current text sheet.".into());
             }
@@ -390,20 +402,41 @@ pub async fn transpose_imported_sheet(
             (
                 state.sheet_generation.load(Ordering::SeqCst),
                 text.to_owned(),
+                stored["original_text"].as_str().unwrap_or(text).to_owned(),
             )
         };
-        let (text, folded) =
-            lazymidi_core::qwerty_sheet::transpose_imported(&text, first, last, value)?;
+        let data = crate::converter::root(&app)?.join("data");
+        let (text, folded) = match action {
+            Some(ImportedAction::Manual) => (manual::load_text(&data, &original)?, 0),
+            Some(ImportedAction::Original | ImportedAction::Reset) => (original.clone(), 0),
+            None => lazymidi_core::qwerty_sheet::transpose_imported(
+                &current,
+                first.ok_or("Missing starting chord.")?,
+                last.ok_or("Missing ending chord.")?,
+                value.ok_or("Missing transpose value.")?,
+            )?,
+        };
         if text.len() > 8 * 1024 * 1024 {
             return Err("Edited sheet exceeds 8 MiB.".into());
         }
         let spans = lazymidi_core::qwerty_sheet::imported_spans(&text);
+        if !spans.iter().any(|line| !line.is_empty()) {
+            return Err("No editable VP chords in this sheet.".into());
+        }
         let mut stored = state.sheet.lock().map_err(|_| "Sheet unavailable.")?;
         if state.sheet_generation.load(Ordering::SeqCst) != generation
             || stored["revision"].as_u64() != Some(expected_revision)
         {
             return Err("Sheet changed. Retry using the current text sheet.".into());
         }
+        if matches!(action, None | Some(ImportedAction::Reset)) {
+            manual::save_text(&data, &original, &text)?;
+        }
+        stored["original_text"] = if matches!(action, Some(ImportedAction::Original)) {
+            serde_json::Value::Null
+        } else {
+            original.into()
+        };
         let revision = state.sheet_generation.fetch_add(1, Ordering::SeqCst) + 1;
         stored["revision"] = revision.into();
         stored["text"] = text.into();
@@ -555,7 +588,12 @@ pub async fn generate_sheet(
     settings: serde_json::Value,
     expected_revision: Option<u64>,
     piano_options: Option<serde_json::Value>,
+    manual_edit: Option<String>,
 ) -> Result<serde_json::Value, Error> {
+    if manual_edit.is_some() && (piano_options.is_some() || settings["transpose_mode"] != "manual")
+    {
+        return Err("Choose Manual to edit transposes.".to_string().into());
+    }
     if piano_options.as_ref().is_some_and(|v| !v.is_object()) {
         return Err("Invalid piano options.".to_string().into());
     }
@@ -583,7 +621,7 @@ pub async fn generate_sheet(
         let mut converter=state.converter.lock().map_err(|_|"Converter unavailable.".to_string())?;
         // Superseded requests must not overwrite the shared exported sheet file either.
         if state.sheet_generation.load(Ordering::SeqCst)!=generation{return Err("Sheet request superseded.".into());}
-        let content = if let Some(mut options) = piano_options {
+        let mut content = if let Some(mut options) = piano_options {
             crate::converter::check_midi(&app, &midi_filename)?;
             options["midi_filename"] = midi_filename.clone().into();
             let mut result = converter.request(&app, "POST", "/api/piano-sheet", options)?;
@@ -591,13 +629,22 @@ pub async fn generate_sheet(
             result["qwerty_settings"] = settings;
             serde_json::json!({"mode":"piano","piano":result,"revision":generation})
         } else {
-            let result=converter.request(&app,"POST","/api/convert-to-sheets",serde_json::json!({"midi_filename":midi_filename,"settings":settings,"preview":true}))?;
-            serde_json::json!({"mode":"qwerty","text":result["sheet_text"],"sheets_filename":result["sheets_filename"],"line_chord_spans":result["line_chord_spans"],"source":{"midi_filename":midi_filename,"settings":settings,"line_chord_map":result["line_chord_map"]},"revision":generation})
+            let result=converter.request(&app,"POST","/api/convert-to-sheets",serde_json::json!({"midi_filename":midi_filename,"settings":settings,"preview":true,"manual_edit":manual_edit}))?;
+            let settings = result.get("manual_settings").unwrap_or(&settings);
+            serde_json::json!({"mode":"qwerty","text":result["sheet_text"],"sheets_filename":result["sheets_filename"],"line_chord_spans":result["line_chord_spans"],"source":{"midi_filename":midi_filename,"settings":settings,"manual_token":result["manual_token"],"line_chord_map":result["line_chord_map"]},"revision":generation})
         };
         let mut stored=state.sheet.lock().map_err(|_|"Sheet unavailable.".to_string())?;
         if state.sheet_generation.load(Ordering::SeqCst)!=generation{return Err("Sheet request superseded.".into());}
         if content["mode"] == "qwerty" {
             crate::converter::save_sheet(&app,content["sheets_filename"].as_str().ok_or("Missing sheet ID")?,content["text"].as_str().ok_or("Missing sheet text")?)?;
+            if manual_edit.is_some() {
+                let data = crate::converter::root(&app)?.join("data");
+                content["source"]["manual_token"] = manual::save_midi(&data, &content["source"])?.into();
+            }
+        } else {
+            converter.commit_score(&mut content["piano"])?;
+            let hands=&content["piano"]["hands"];
+            let _=app.emit_to("visualizer","piano-split-changed",serde_json::json!({"hash":hands["hash"],"revision":hands["revision"]}));
         }
         *stored=content.clone();
         app.emit("sheet-content",&content).map_err(|e|e.to_string())?;

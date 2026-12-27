@@ -336,11 +336,13 @@ export async function nativeSmokeReady(enabled: boolean, overlays = false, conve
       const image=new Image();image.crossOrigin="anonymous";image.src=convertFileSrc(background,"converter");
       await image.decode();
       if(image.naturalWidth!==8||image.naturalHeight!==8)throw new Error("Native imported background could not decode.");
-      const sheet=await invoke<{revision:number;text:string}>("generate_sheet",{midiFilename:"smoke.mid",settings:{transpose_mode:"manual",manual_transpose_points:[{chord:0,value:-3}]},expectedRevision:null});
+      const saved=await invoke<{token:string}>("manual_transposes",{midiFilename:"smoke.mid"});
+      const edited=await invoke<{revision:number}>("generate_sheet",{midiFilename:"smoke.mid",settings:{transpose_mode:"manual",manual_transpose_points:[{chord:0,value:-3}]},manualEdit:saved.token,expectedRevision:null});
+      const sheet=await invoke<{revision:number;text:string}>("generate_sheet",{midiFilename:"smoke.mid",settings:{transpose_mode:"manual"},expectedRevision:edited.revision});
       if(!sheet.text.includes("Transpose by: 3"))throw new Error("Native sheet generation failed.");
       if(overlays)await checkMonitorSequence([3],false);
       let pianoRevision=sheet.revision,playback="";
-      for(const rhythm of ["normal","fine"]){
+      for(const rhythm of ["readable","fine"]){
       const expectedRevision=pianoRevision;
       let pianoReady:(loaded:boolean)=>void=()=>{};
       const rendered=new Promise<boolean>(resolve=>{pianoReady=resolve;});

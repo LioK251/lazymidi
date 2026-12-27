@@ -3,6 +3,8 @@ use crate::smf::{EventKind, Smf};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+mod hands;
+pub use hands::{analyze, split_midi, Hand, HandSettings};
 mod layout;
 mod rhythm;
 #[cfg(test)]
@@ -34,6 +36,9 @@ struct Played {
     start: f64,
     end: f64,
     hand: usize,
+    on: usize,
+    off: usize,
+    piano: bool,
 }
 
 struct Track {
@@ -57,25 +62,33 @@ fn text_name(bytes: &[u8]) -> String {
 fn score_title(filename: &str) -> String {
     let name = filename.rsplit(['/', '\\']).next().unwrap_or(filename);
     let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+    let stem = stem.trim();
     let lower = stem.to_ascii_lowercase();
-    if let Some(offset) = lower.rfind("_transkun") {
-        let suffix = offset + "_transkun".len();
-        let tail = &lower[suffix..];
-        let rest = tail
-            .strip_suffix("_sheets")
-            .or_else(|| tail.strip_suffix("_hands"))
-            .unwrap_or(tail);
-        if rest.is_empty()
-            || rest
-                .strip_prefix('_')
-                .is_some_and(|v| !v.is_empty() && v.bytes().all(|n| n.is_ascii_digit()))
-        {
-            return format!("{}{}", &stem[..offset], &stem[suffix..])
-                .trim()
-                .to_owned();
+    let mut base = lower.as_str();
+    if let Some((prefix, hash)) = base.rsplit_once("_import_") {
+        if hash.len() == 12 && hash.bytes().all(|n| n.is_ascii_hexdigit()) {
+            base = prefix;
         }
     }
-    stem.trim().to_owned()
+    base = base
+        .strip_suffix("_sheets")
+        .or_else(|| base.strip_suffix("_hands"))
+        .unwrap_or(base);
+    if let Some((prefix, number)) = base.rsplit_once('_') {
+        if !number.is_empty() && number.bytes().all(|n| n.is_ascii_digit()) {
+            base = prefix;
+        }
+    }
+    let end = base.len();
+    while let Some(prefix) = base
+        .strip_suffix("_transkun")
+        .or_else(|| base.strip_suffix("_lazymidi"))
+    {
+        base = prefix;
+    }
+    format!("{}{}", &stem[..base.len()], &stem[end..])
+        .trim()
+        .to_owned()
 }
 
 type Parsed = (Vec<Track>, Vec<Played>, BTreeMap<u64, Change>);
@@ -96,8 +109,8 @@ fn notes_and_marks(smf: &Smf) -> Result<Parsed, String> {
             .unwrap_or_else(|| format!("Track {}", track_no + 1));
         let mut programs = [0u8; 16];
         let mut ids = [None; 16];
-        let mut held = BTreeMap::<(u8, u8), VecDeque<u64>>::new();
-        for event in events {
+        let mut held = BTreeMap::<(u8, u8), VecDeque<(u64, usize, bool)>>::new();
+        for (index, event) in events.iter().enumerate() {
             match &event.kind {
                 EventKind::Meta { kind, data } => match (*kind, data.as_slice()) {
                     (0x51, &[a, b, c]) => {
@@ -138,12 +151,14 @@ fn notes_and_marks(smf: &Smf) -> Result<Parsed, String> {
                                     source: (track_no, channel),
                                 });
                             }
-                            held.entry((channel, pitch))
-                                .or_default()
-                                .push_back(event.tick);
+                            held.entry((channel, pitch)).or_default().push_back((
+                                event.tick,
+                                index,
+                                programs[slot] < 8,
+                            ));
                         }
                         (8 | 9, &[pitch, _]) => {
-                            if let Some(start) = held
+                            if let Some((start, on, piano)) = held
                                 .get_mut(&(channel, pitch))
                                 .and_then(VecDeque::pop_front)
                             {
@@ -154,6 +169,9 @@ fn notes_and_marks(smf: &Smf) -> Result<Parsed, String> {
                                         start: start as f64 / ppq,
                                         end: event.tick as f64 / ppq,
                                         hand: 0,
+                                        on,
+                                        off: index,
+                                        piano,
                                     });
                                 }
                             }
@@ -214,22 +232,44 @@ pub fn generate(
     split: u8,
     rhythm: &str,
 ) -> Result<PianoSheet, String> {
+    generate_with_hands(
+        bytes,
+        filename,
+        track_ids,
+        &HandSettings {
+            split,
+            ..Default::default()
+        },
+        rhythm,
+    )
+}
+
+pub fn generate_with_hands(
+    bytes: &[u8],
+    filename: &str,
+    track_ids: Option<&[String]>,
+    settings: &HandSettings,
+    rhythm: &str,
+) -> Result<PianoSheet, String> {
+    let split = settings.split;
     if !(21..=108).contains(&split) {
         return Err("Staff split must be a piano note from 21 to 108.".into());
     }
-    if !matches!(rhythm, "clean" | "normal" | "fine") {
-        return Err("Choose clean, normal or fine rhythm detail.".into());
+    if !matches!(rhythm, "readable" | "clean" | "normal" | "fine") {
+        return Err("Choose readable, clean, normal or fine rhythm detail.".into());
     }
     if bytes.len() > 8 * 1024 * 1024 {
         return Err("Piano notation supports MIDI files up to 8 MiB.".into());
     }
-    let smf = Smf::parse(bytes).map_err(|_| "This file could not be read as MIDI.".to_owned())?;
+    let mut smf =
+        Smf::parse(bytes).map_err(|_| "This file could not be read as MIDI.".to_owned())?;
     if smf.format > 1 || smf.division <= 0 {
         return Err("Piano notation requires a beat-based type 0 or type 1 MIDI file.".into());
     }
     let (tracks, mut notes, changes) = notes_and_marks(&smf)?;
     let indices = selected_tracks(&tracks, track_ids)?;
     let selection: BTreeSet<_> = indices.iter().copied().collect();
+    hands::assign(&mut notes, &tracks, &changes, smf.division, settings)?;
     notes.retain(|note| selection.contains(&note.track));
     if notes.is_empty() {
         return Err("The selected tracks have no playable notes.".into());
@@ -238,13 +278,14 @@ pub fn generate(
     if notes.len() > MAX_NOTES || source_end > MAX_BEATS {
         return Err("This score is too large. Select fewer tracks or a shorter MIDI (up to 20,000 notes / 8,000 beats).".into());
     }
-    let can_split_chords = rhythm::assign_hands(&mut notes, &tracks, &indices, split);
+    let assignments = hands::assignments(&notes, &tracks, &smf);
+    let readable = rhythm == "readable";
     let detail = match rhythm {
         "clean" => 2,
-        "fine" => 8,
+        "fine" | "readable" => 8,
         _ => 4,
     };
-    let mut performance = rhythm::fit_performance(&mut notes, &changes, detail);
+    let mut performance = rhythm::fit_performance(&mut notes, &changes, detail, readable);
     let mut marks = BTreeMap::<i32, Change>::new();
     for (tick, change) in changes {
         let beat = tick as f64 / f64::from(smf.division);
@@ -257,7 +298,7 @@ pub fn generate(
             dest.key = change.key.or(dest.key);
         }
     }
-    let staves = rhythm::quantize(&mut notes, detail, can_split_chords, performance.is_some());
+    let staves = rhythm::quantize(&mut notes, detail, performance.is_some(), readable);
     if marks.values().all(|m| m.key.is_none()) && notes.len() >= 12 {
         if let Some(key) = rhythm::estimate_key(&staves) {
             marks.entry(0).or_default().key = Some(key);
@@ -281,6 +322,7 @@ pub fn generate(
     }
     let musicxml = xml::score(&score_title(filename), &staves, &marks, end)?;
     let mut metadata = json!({
+        "hands": {"notes":assignments},
         "musicxml": musicxml, "split": split, "rhythm": rhythm,
         "tracks": tracks.iter().map(|t|json!({"id":t.id,"name":t.name,"piano":t.piano})).collect::<Vec<_>>(),
         "track_ids": indices.iter().map(|&i|&tracks[i].id).collect::<Vec<_>>()
@@ -293,13 +335,23 @@ pub fn generate(
             .collect::<Vec<_>>());
     }
     let channels: BTreeSet<_> = indices.iter().map(|&i| tracks[i].source).collect();
-    let has_excluded = smf.tracks.iter().enumerate().any(|(t, events)| {
-        events.iter().any(|e|
-        matches!(&e.kind, EventKind::Channel {status,..} if !channels.contains(&(t,status & 15)))
-    )
-    });
-    let playback = if has_excluded {
-        smf.filtered(|t, c| channels.contains(&(t, c))).write()?
+    let mut active = [false; 16];
+    for &(_, channel) in &channels {
+        active[usize::from(channel)] = true;
+    }
+    let mut filtered = false;
+    // Pedal, program and bend events apply to the whole channel across hand tracks.
+    for (track, events) in smf.tracks.iter_mut().enumerate() {
+        let before = events.len();
+        events.retain(|event| match event.kind {
+            EventKind::Channel { status, .. } if status >= 0xb0 => active[usize::from(status & 15)],
+            EventKind::Channel { status, .. } => channels.contains(&(track, status & 15)),
+            _ => true,
+        });
+        filtered |= events.len() != before;
+    }
+    let playback = if filtered {
+        smf.write()?
     } else {
         bytes.to_vec()
     };

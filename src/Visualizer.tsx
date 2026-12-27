@@ -59,13 +59,19 @@ export default function Visualizer(){
       frame.current?.contentWindow?.postMessage({type:"converter-visibility",visible:e.payload},location.origin);
     }).then(f=>{if(disposed)f();else stopVisibility=f;}).catch(e=>setError(api.errorText(e)));
     void listen("visualizer-video-reveal-error",()=>setError("The video was saved, but its folder could not be opened.")).then(f=>{if(disposed)f();else stopRevealError=f;}).catch(e=>setError(api.errorText(e)));
+    let stopHands=()=>{};
+    void listen<{hash:string;revision:number}>("piano-split-changed",e=>{
+      frame.current?.contentWindow?.postMessage({type:"converter-hands-changed",...e.payload},location.origin);
+    }).then(f=>{if(disposed)f();else stopHands=f;}).catch(e=>setError(api.errorText(e)));
     let stopSoundFont=()=>{};
     void listen<string>("visualizer-soundfont-changed",e=>{if(!disposed&&typeof e.payload==="string")setSettings(s=>s.visualizer_soundfont===e.payload?s:{...s,visualizer_soundfont:e.payload});}).then(f=>{if(disposed)f();else stopSoundFont=f;}).catch(()=>{});
-    return()=>{disposed=true;stop();stopVisibility();stopRevealError();stopSoundFont();};
+    return()=>{disposed=true;stop();stopVisibility();stopRevealError();stopSoundFont();stopHands();};
   },[]);
   useLayoutEffect(()=>{const handler=(event:MessageEvent)=>{
     if(event.source!==frame.current?.contentWindow||event.origin!==location.origin)return;
     if(event.data?.type==="converter-visualizer-ready")void emit("visualizer-ready",{filename:event.data.filename,loaded:event.data.loaded});
+    if(event.data?.type==="converter-hands-saved")void emit("piano-hands-changed",{hash:event.data.hash,revision:event.data.revision}).catch(e=>setError(api.errorText(e)));
+    if(event.data?.type==="converter-export-hands")void run(()=>dialog("converter_export",{id:event.data.filename,splitHands:true}));
     if(event.data?.type==="converter-open-appearance"&&appearance.current&&!appearance.current.open)appearance.current.showModal();
     if(event.data?.type==="converter-import-soundfont")void importSoundFont().then(value=>{frame.current?.contentWindow?.postMessage({type:"converter-import-complete",filename:value?.filename},location.origin);});
     if(event.data?.type==="converter-settings-save"){const changed=Object.fromEntries(Object.entries(event.data.settings??{}).filter(([key])=>visualizerSetting(key)));edit(changed);if(typeof changed.visualizer_soundfont==="string")void emit("visualizer-soundfont-changed",changed.visualizer_soundfont).catch(()=>{});flush();}

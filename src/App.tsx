@@ -160,8 +160,9 @@ export default function App() {
   const [stepIndex, setStepIndex] = useState(0);
   const [stepText, setStepText] = useState("");
   const [stepGate, setStepGate] = useState(80);
-  const [learn, setLearn] = useState<number | null>(null);
-  const learnReceived = useRef(0);
+  const [learn, setLearn] = useState<{
+    index: number; profile: string; draft: Settings | null; revision: number; received: number;
+  } | null>(null);
   const profile = state.settings.profiles.find(
     (p) => p.id === state.settings.selected_profile,
   )!;
@@ -217,20 +218,26 @@ export default function App() {
     setStepGate(Math.round(selectedStep.gate * 100));
   }, [selectedStepKey, state.armed_track, stepIndex]);
   useEffect(() => {
+    if (!learn) return;
+    // Draft edits can move another binding into the same row before the next note.
+    if (draft !== learn.draft || state.revision !== learn.revision ||
+        workingProfile.id !== learn.profile || !workingProfile.qwerty[learn.index]) {
+      setLearn(null);
+      return;
+    }
     if (
-      learn === null ||
-      state.received <= learnReceived.current ||
+      state.received <= learn.received ||
       !state.last_event ||
       (state.last_event.status & 0xf0) !== 0x90
     )
       return;
     const note = state.last_event;
     editProfile((p) => {
-      p.qwerty[learn].note = note.data1;
-      p.qwerty[learn].channel = note.status & 15;
+      p.qwerty[learn.index].note = note.data1;
+      p.qwerty[learn.index].channel = note.status & 15;
     });
     setLearn(null);
-  }, [state.received, state.last_event, learn]);
+  }, [state.received, state.last_event, state.revision, workingProfile, draft, learn]);
   async function run(operation: () => Promise<void | Snapshot>) {
     pendingOperations.current++;
     setBusy(true);
@@ -897,12 +904,12 @@ export default function App() {
                             {mapping === "qwerty" && (
                               <button
                                 aria-label={`Learn MIDI note for binding ${i + 1}`}
-                                onClick={() => {
-                                  learnReceived.current = state.received;
-                                  setLearn(learn === i ? null : i);
-                                }}
+                                onClick={() => setLearn(learn?.index === i ? null : {
+                                  index: i, profile: workingProfile.id, draft,
+                                  revision: state.revision, received: state.received,
+                                })}
                               >
-                                {learn === i ? "Listening…" : "Learn"}
+                                {learn?.index === i ? "Listening…" : "Learn"}
                               </button>
                             )}
                             <button

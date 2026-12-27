@@ -72,7 +72,7 @@ fn stage_bytes(path: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile> {
     tmp.as_file().sync_all().map_err(msg)?;
     Ok(tmp)
 }
-fn atomic_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(super) fn atomic_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
     stage_bytes(path, bytes)?.persist(path).map_err(msg)?;
     Ok(())
 }
@@ -157,7 +157,7 @@ pub(super) fn store_json(path: &Path, value: &Value) -> Result<()> {
     }
     atomic_bytes(path, &bytes)
 }
-fn read_store(path: &Path, default: Value) -> Result<Value> {
+pub(super) fn read_store(path: &Path, default: Value) -> Result<Value> {
     if path.is_file() {
         if linked(path)? {
             return Err("Linked converter metadata.".into());
@@ -283,6 +283,9 @@ pub(super) fn valid_settings(mut value: Value) -> Result<Value> {
     }
     for key in [
         "always_open_float",
+        "sequential_quantizes",
+        "classic_chord_order",
+        "include_out_of_range",
         "show_bpm_changes_as_comments",
         "show_tempo_timing_marks",
     ] {
@@ -617,25 +620,31 @@ impl Library {
     }
     pub fn delete(&self, body: &Value) -> Result<Value> {
         let name = body["midi_filename"].as_str();
-        let stamp = body["timestamp"].as_f64();
-        if name.is_none() && stamp.is_none() {
-            return Err("Timestamp or MIDI filename is required.".into());
+        let history = body.get("timestamp").is_some();
+        if !history && name.is_none() {
+            return Err("A history record or MIDI filename is required.".into());
         }
         let records = self.records()?;
-        let (remove, keep): (Vec<_>, Vec<_>) = records.into_iter().partition(|r| match stamp {
-            Some(s) => r["timestamp"]
-                .as_f64()
-                .is_some_and(|t| (s - t).abs() < 0.001),
-            None => r["midi_name"].as_str() == name,
+        let (remove, keep): (Vec<_>, Vec<_>) = records.into_iter().partition(|r| {
+            if !history {
+                return r["midi_name"].as_str() == name;
+            }
+            r["timestamp"].as_f64() == body["timestamp"].as_f64()
+                && name.is_none_or(|id| r["midi_name"].as_str() == Some(id))
+                && body.get("type").is_none_or(|kind| r["type"] == *kind)
         });
-        if stamp.is_some() && remove.is_empty() {
-            return Err("History item not found.".into());
+        if history
+            && (remove.len() != 1
+                || !(body["timestamp"].is_number()
+                    || body["timestamp"].is_null() && name.is_some()))
+        {
+            return Err("History entry is missing or ambiguous. Refresh the library.".into());
         }
         let mut names: HashSet<&str> = remove
             .iter()
             .filter_map(|r| r["midi_name"].as_str())
             .collect();
-        if stamp.is_none() {
+        if !history {
             names.extend(name);
         }
         let converted = self.data.join("converted");
@@ -1157,6 +1166,28 @@ mod tests {
             .starts_with("settings.json.invalid-")));
         assert!(lib.save_settings(json!({"quantize":-1})).is_err());
     }
+    #[test]
+    fn delete_history_targets_one_file_even_with_colliding_timestamps() {
+        let temp = tempfile::tempdir().unwrap();
+        let lib = Library::open(temp.path().to_owned()).unwrap();
+        let dir = temp.path().join("converted");
+        for (name, time) in [("a", 1.0), ("b", 1.0), ("c", 1.0005)] {
+            fs::write(dir.join(format!("{name}.mid")), b"MThd").unwrap();
+            fs::write(dir.join(format!("{name}_sheets.txt")), b"notes").unwrap();
+            lib.append(json!({"midi_name":format!("{name}.mid"), "timestamp":time, "type":"file"}))
+                .unwrap();
+        }
+        assert!(lib.delete(&json!({"timestamp":1})).is_err());
+        let entry = json!({"timestamp":1,"midi_filename":"a.mid","type":"file"});
+        lib.delete(&entry).unwrap();
+        assert!(lib.delete(&entry).is_err());
+        assert_eq!(lib.records().unwrap().len(), 2);
+        for name in ["a", "b", "c"] {
+            assert_eq!(dir.join(format!("{name}.mid")).exists(), name != "a");
+            assert_eq!(dir.join(format!("{name}_sheets.txt")).exists(), name != "a");
+        }
+    }
+
     #[test]
     fn duplicate_import_remaps_history_and_preserves_originals() {
         let temp = tempfile::tempdir().unwrap();

@@ -250,6 +250,40 @@ describe("lazymidi interface", () => {
     );
     expect((toggle as HTMLInputElement).checked).toBe(false);
   });
+  it("only learns a note into the binding that was armed", async () => {
+    const initial = api.initialState();
+    initial.settings.input_mode = "midi";
+    const profile = initial.settings.profiles.find(p => p.id === initial.settings.selected_profile)!;
+    profile.qwerty = profile.qwerty.slice(0, 3);
+    vi.spyOn(api, "getState").mockResolvedValue(initial);
+    vi.spyOn(api, "command").mockResolvedValue(initial);
+    let publish!: (s: api.Snapshot) => void;
+    vi.spyOn(api, "subscribe").mockImplementation(async callback => { publish = callback; return () => {}; });
+    await act(async () => { render(<App />); });
+    await act(async () => { fireEvent.click(screen.getByRole("tab", { name: "Mapping" })); });
+    const arm = (row: number) => fireEvent.click(screen.getByLabelText("Learn MIDI note for binding " + row));
+    const note = (row: number) => screen.getByLabelText<HTMLInputElement>("Note for binding " + row).value;
+    const play = (n: number) => act(async () => {
+      publish({ ...api.clone(initial), state_sequence: n, received: n, last_event: { status: 0x92, data1: 62, data2: 90 } });
+    });
+
+    arm(1);
+    fireEvent.click(screen.getByLabelText("Remove binding 1"));
+    await play(1);
+    expect(note(1)).toBe("22");
+    arm(2);
+    fireEvent.click(screen.getByLabelText("Remove binding 2"));
+    await play(2);
+    expect(screen.queryByLabelText("Note for binding 2")).toBeNull();
+    arm(1);
+    fireEvent.click(screen.getByText("Duplicate"));
+    await play(3);
+    expect(note(1)).toBe("22");
+    arm(1);
+    await play(4);
+    expect(note(1)).toBe("62");
+    expect(screen.getByLabelText<HTMLSelectElement>("Channel for binding 1").value).toBe("2");
+  });
   it("edits a profile as a draft, applies it, and restores the supplied defaults", async () => {
     await act(async () => { render(<App />); });
     await act(async () => { fireEvent.click(screen.getByRole("tab", { name: "Mapping" })); });

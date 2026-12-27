@@ -29,6 +29,18 @@ fn key_alter(fifths: i8, step: usize) -> i8 {
 
 fn pitch_name(pitch: u8, fifths: i8) -> Spelling {
     let pc = usize::from(pitch % 12);
+    // Prefer scale degrees, including B-sharp and C-flat across octave boundaries.
+    for (step, natural) in NATURAL.iter().enumerate() {
+        let alter = key_alter(fifths, step);
+        let relative = i16::from(pitch) - natural - i16::from(alter);
+        if relative % 12 == 0 {
+            return Spelling {
+                step,
+                alter,
+                octave: (relative / 12 - 1) as i8,
+            };
+        }
+    }
     let step = if fifths > 0 {
         [0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6][pc]
     } else if fifths < 0 {
@@ -154,8 +166,14 @@ fn clefs(bars: &[Bar], names: &[Names; 2]) -> Vec<[Option<Clef>; 2]> {
                         sign: 'G',
                         octave: 1,
                     }
-                } else if avg > 28. {
+                } else if avg > 31. {
                     TREBLE
+                } else if avg >= 26. {
+                    if hand == 0 {
+                        TREBLE
+                    } else {
+                        BASS
+                    }
                 } else if avg > 10. {
                     BASS
                 } else {
@@ -164,11 +182,11 @@ fn clefs(bars: &[Bar], names: &[Names; 2]) -> Vec<[Option<Clef>; 2]> {
                         octave: -1,
                     }
                 };
-                sounding.push((i, clef));
+                sounding.push((i, clef, avg));
             }
         }
         let mut current = if hand == 0 { TREBLE } else { BASS };
-        for (j, &(i, mut pref)) in sounding.iter().enumerate() {
+        for (j, &(i, mut pref, avg)) in sounding.iter().enumerate() {
             let mut next = sounding.get(j + 1).map_or(current, |v| v.1);
             if current.octave != 0 && pref.octave != current.octave {
                 pref = Clef {
@@ -177,7 +195,8 @@ fn clefs(bars: &[Bar], names: &[Names; 2]) -> Vec<[Option<Clef>; 2]> {
                 };
                 next = pref;
             }
-            if pref == next && pref != current {
+            let distant = (current.sign == 'G' && avg < 19.) || (current.sign == 'F' && avg > 39.);
+            if (pref == next || distant || pref.octave != 0) && pref != current {
                 changes[i][hand] = Some(pref);
                 current = pref;
             }
@@ -196,7 +215,14 @@ fn signature(out: &mut String, key: (i8, bool)) {
     .unwrap();
 }
 
-fn tempo(out: &mut String, bpm: f64) {
+fn tempo(out: &mut String, bpm: f64, at: i32, shown: &mut Option<(i32, f64)>) {
+    if shown.is_some_and(|(tick, last)| {
+        (bpm - last).abs() < last * 0.03 || at - tick < DIV && (bpm - last).abs() < last * 0.15
+    }) {
+        write!(out, "<sound tempo=\"{bpm}\"/>").unwrap();
+        return;
+    }
+    *shown = Some((at, bpm));
     let bpm = (bpm * 10.).round_ties_even() / 10.;
     write!(out,"<direction placement=\"above\"><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>{bpm}</per-minute></metronome></direction-type><staff>1</staff><sound tempo=\"{bpm}\"/></direction>").unwrap();
 }
@@ -213,6 +239,7 @@ fn header(
     bar: &Bar,
     clefs: [Option<Clef>; 2],
     marks: &BTreeMap<i32, Change>,
+    shown: &mut Option<(i32, f64)>,
 ) {
     let initial = marks.get(&bar.start);
     let key = initial.and_then(|m| m.key);
@@ -261,7 +288,7 @@ fn header(
         .and_then(|m| m.tempo)
         .or(if index == 0 { Some(120.) } else { None })
     {
-        tempo(out, bpm);
+        tempo(out, bpm, bar.start, shown);
     }
     let mut pos = bar.start;
     for (&time, mark) in marks.range((bar.start + 1)..bar.end) {
@@ -281,7 +308,7 @@ fn header(
             out.push_str("</attributes>");
         }
         if let Some(bpm) = mark.tempo {
-            tempo(out, bpm);
+            tempo(out, bpm, time, shown);
         }
     }
     backup(out, pos - bar.start);
@@ -316,11 +343,14 @@ fn accidental_marks(
             state.clear();
             last = at;
         }
+        if tied {
+            continue;
+        }
         for (p, n) in names[index].iter().enumerate() {
             let prior = state
                 .insert((n.step, n.octave), n.alter)
                 .unwrap_or_else(|| key_alter(fifths, n.step));
-            if n.alter != prior && !tied {
+            if n.alter != prior {
                 signs.insert((v, k, p), n.alter);
             }
         }
@@ -445,9 +475,10 @@ pub(super) fn score(
     let clefs = clefs(&bars, &names);
     let treble_voices = bars.iter().map(|b| b.hands[0].len()).max().unwrap_or(1);
     let mut out=format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><score-partwise version=\"4.0\"><work><work-title>{}</work-title></work><identification><creator type=\"arranger\">lazymidi</creator></identification><part-list><score-part id=\"P1\"><part-name>Piano</part-name><score-instrument id=\"P1-I1\"><instrument-name>Piano</instrument-name></score-instrument><midi-instrument id=\"P1-I1\"><midi-channel>1</midi-channel><midi-program>1</midi-program></midi-instrument></score-part></part-list><part id=\"P1\">",escaped(title));
+    let mut shown = None;
     for (b, bar) in bars.iter().enumerate() {
         write!(out, "<measure number=\"{}\">", b + 1).unwrap();
-        header(&mut out, b, bar, clefs[b], marks);
+        header(&mut out, b, bar, clefs[b], marks, &mut shown);
         for hand in 0..2 {
             let voices = &bar.hands[hand];
             let signs = accidental_marks(voices, &names[hand], &keys);

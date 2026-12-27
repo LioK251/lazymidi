@@ -1,80 +1,31 @@
 /* Hand estimation and live MIDI routing shared by playback and downloads. */
 (function (root) {
   'use strict';
-  const mean = notes => notes.reduce((sum, n) => sum + n.midi, 0) / notes.length;
-  function namedHand(name) {
-    if (/\b(left hand|left|lh)\b/i.test(name)) return 'left';
-    if (/\b(right hand|right|rh)\b/i.test(name)) return 'right';
-    return null;
-  }
-
-  // A small beam search considers chord spans, register, and movement between
-  // successive groups. Pitch-ordered splits are a heuristic, not crossing detection.
-  function estimateHands(notes) {
-    const sorted = notes.filter(n => n.piano !== false).slice().sort((a, b) => a.start - b.start || a.midi - b.midi);
-    const groups = [];
-    for (const note of sorted) {
-      const last = groups[groups.length - 1];
-      if (!last || note.start - last[0].start > 0.045) groups.push([note]);
-      else last.push(note);
+  // Tone splits channels and programs into new tracks. Match exact note events instead of track indices.
+  function matchHands(notes, assignments) {
+    const byEvent = new Map();
+    for (const [source, channel, pitch, start, end, hand] of assignments) {
+      const key = [channel, pitch, start, end].join(':');
+      if (!byEvent.has(key)) byEvent.set(key, []);
+      byEvent.get(key).push({ source, hand });
     }
-    let beam = [{ cost: 0, left: 48, right: 69, leftTime: -10, rightTime: -10, time: -10, path: null }];
-    for (const raw of groups) {
-      const group = raw.slice().sort((a, b) => a.midi - b.midi);
-      const t = group[0].start;
-      const candidates = [];
-      for (let split = 0; split <= group.length; split++) {
-        const left = group.slice(0, split), right = group.slice(split);
-        const spanCost = ns => ns.length ? Math.max(0, ns.at(-1).midi - ns[0].midi - 12) ** 2 * 1.8 + Math.max(0, ns.length - 5) * 9 : 0;
-        const register = left.reduce((s, n) => s + Math.max(0, n.midi - 62) * 0.42 + Math.max(0, n.midi - 69) * 1.2, 0)
-          + right.reduce((s, n) => s + Math.max(0, 58 - n.midi) * 0.42 + Math.max(0, 51 - n.midi) * 1.2, 0);
-        const namedCost = group.reduce((s, n, i) => s + (n.namedHand && n.namedHand !== (i < split ? 'left' : 'right') ? 10000 : 0), 0);
-        const leftMean = left.length ? mean(left) : null;
-        const rightMean = right.length ? mean(right) : null;
-        for (const previous of beam) {
-          const dtL = Math.max(0, t - previous.leftTime);
-          const dtR = Math.max(0, t - previous.rightTime);
-          const contL = Math.exp(-dtL / 1.8);
-          const contR = Math.exp(-dtR / 1.8);
-          let movement = (leftMean !== null ? Math.abs(leftMean - previous.left) * contL : 0)
-            + (rightMean !== null ? Math.abs(rightMean - previous.right) * contR : 0);
-          // Arpeggio / rapid-run continuity: keep fast scalar or broken-chord runs in the same hand.
-          if (group.length === 1) {
-            const p = group[0].midi;
-            if (leftMean !== null && dtL <= 0.22 && Math.abs(p - previous.left) <= 7) movement -= 3.2;
-            if (rightMean !== null && dtR <= 0.22 && Math.abs(p - previous.right) <= 7) movement -= 3.2;
-          }
-          // Penalize awkward hand crossings when the other hand was just active.
-          let cross = 0;
-          if (left.length && dtR <= 0.6 && left.at(-1).midi > previous.right + 2) cross += (left.at(-1).midi - previous.right) * 1.4;
-          if (right.length && dtL <= 0.6 && right[0].midi < previous.left - 2) cross += (previous.left - right[0].midi) * 1.4;
-          const nextLeft = leftMean !== null ? previous.left * 0.25 + leftMean * 0.75 : previous.left;
-          const nextRight = rightMean !== null ? previous.right * 0.25 + rightMean * 0.75 : previous.right;
-          candidates.push({
-            cost: previous.cost + register + namedCost + spanCost(left) + spanCost(right) + movement * 0.75 + cross,
-            left: nextLeft, right: nextRight,
-            leftTime: leftMean !== null ? t : previous.leftTime,
-            rightTime: rightMean !== null ? t : previous.rightTime,
-            time: t, path: { previous: previous.path, group, split }
-          });
-        }
-      }
-      beam = candidates.sort((a, b) => a.cost - b.cost).slice(0, 10);
+    const hands = {}, sources = {};
+    for (const n of notes) {
+      if (n.piano === false) continue;
+      const key = [n.channel, n.midi, n.ticks, n.ticks + n.durationTicks].join(':');
+      const match = byEvent.get(key)?.shift();
+      if (!match) continue;
+      hands[n.id] = match.hand;
+      sources[n.id] = match.source;
     }
-    const result = {};
-    let path = beam[0].path;
-    while (path) {
-      path.group.forEach((note, i) => { result[note.id] = note.namedHand || (i < path.split ? 'left' : 'right'); });
-      path = path.previous;
-    }
-    return result;
+    return {hands, sources};
   }
 
   function describeNotes(midi) {
     return midi.tracks.flatMap((track, ti) => track.notes.map((n, ni) => ({
       id: ti + ':' + ni, start: n.time, end: n.time + n.duration, midi: n.midi,
       piano: !track.instrument.percussion && track.instrument.number < 8,
-      namedHand: namedHand(track.name)
+      ticks: n.ticks, durationTicks: n.durationTicks, channel: track.channel, track: ti
     })));
   }
 
@@ -259,7 +210,7 @@
     });
     return { data: encodeMidi(output), notes: routed };
   }
-  const api = { estimateHands, describeNotes, splitHands, namedHand, storageKey, readOverrides, createHandRouter, encodeMidi, segmentAt };
+  const api = { matchHands, describeNotes, splitHands, storageKey, readOverrides, createHandRouter, encodeMidi, segmentAt };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.PianoEnhancements = api;
 })(typeof window !== 'undefined' ? window : globalThis);

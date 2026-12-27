@@ -128,5 +128,5 @@ it('follows time columns through centred rests, simultaneous voices, gaps and li
   expect(scoreCursor(layout,4)?.x).toBeCloseTo(10.6);
   expect(scoreCursor(layout,100)?.x).toBe(32);
   expect(scoreCursor(layout,.5)?.x).toBeCloseTo(13.1);
-  expect(scoreCursor({starts:[],lines:[],notes:new WeakMap()},0)).toBeUndefined();
+  expect(scoreCursor({starts:[],lines:[],measures:[],notes:new WeakMap()},0)).toBeUndefined();
 });

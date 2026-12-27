@@ -11,7 +11,7 @@ it("applies a preview range to the displayed generated revision",async()=>{
   vi.mocked(invoke).mockImplementation(async(command,args)=>{
     if(command!=="generate_sheet")return original(command,args);
     const request=args as {midiFilename:string;settings:Record<string,unknown>};
-    return {text:"a [sd] f",revision:++revision,source:{midi_filename:request.midiFilename,settings:request.settings,line_chord_map:[0]},
+    return {text:"a [sd] f",revision:++revision,source:{midi_filename:request.midiFilename,manual_token:"song-v"+revision,settings:request.settings,line_chord_map:[0]},
       line_chord_spans:[[{chord:0,start:0,end:1},{chord:1,start:2,end:6},{chord:2,start:7,end:8}]]};
   });
   const onError=vi.fn();
@@ -27,12 +27,12 @@ it("applies a preview range to the displayed generated revision",async()=>{
   fireEvent.change(screen.getByLabelText("Game transpose",{exact:true,selector:".sheet-range-tools input"}),{target:{value:"2"}});
   await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Apply"}));});
   expect(invoke).toHaveBeenCalledWith("generate_sheet",expect.objectContaining({
-    midiFilename:"test.mid",expectedRevision:21,
+    midiFilename:"test.mid",expectedRevision:21,manualEdit:"song-v21",
     settings:expect.objectContaining({manual_transpose_points:[{chord:1,value:-2},{chord:2,value:0}]}),
   }));
   fireEvent.change(screen.getByLabelText("Game transpose at chord 1"),{target:{value:"-12"}});
   await waitFor(()=>expect(invoke).toHaveBeenCalledWith("generate_sheet",expect.objectContaining({
-    expectedRevision:22,settings:expect.objectContaining({manual_transpose_points:[{chord:1,value:12},{chord:2,value:0}]}),
+    expectedRevision:22,manualEdit:"song-v22",settings:expect.objectContaining({manual_transpose_points:[{chord:1,value:12},{chord:2,value:0}]}),
   })));
   expect(onError).not.toHaveBeenCalled();
 });
@@ -51,7 +51,8 @@ beforeEach(()=>{
   let revision=0;
   vi.mocked(invoke).mockImplementation(async(command,args)=>{
     if(command==="converter_status")return nativeStatus() as never;
-    if(command==="generate_sheet"){const a=args as {midiFilename:string;settings:Record<string,unknown>};return {text:"[etu]",sheets_filename:"test_sheets.txt",revision:++revision,source:{midi_filename:a.midiFilename,settings:a.settings,line_chord_map:[0]}};}
+    if(command==="manual_transposes")return {token:"file",settings:{}};
+    if(command==="generate_sheet"){const a=args as {midiFilename:string;settings:Record<string,unknown>};return {text:"[etu]",sheets_filename:"test_sheets.txt",revision:++revision,source:{midi_filename:a.midiFilename,manual_token:a.settings.transpose_mode==="manual"?"file-v"+revision:undefined,settings:a.settings,line_chord_map:[0]}};}
     const path=(args as {path?:string})?.path;
     if(path==="/api/midi-files")return {midi_files:[file]} as never;
     if(path?.startsWith("/api/history"))return [] as never;
@@ -451,7 +452,7 @@ it("rejects malformed manual points before submitting a conversion",async()=>{
   await screen.findByRole("button",{name:"Choose audio or video"});
   fireEvent.click(screen.getByRole("button",{name:"Sheets"}));
   fireEvent.change(screen.getByLabelText("MIDI"),{target:{value:"test.mid"}});
-  fireEvent.click(screen.getByRole("button",{name:"Manual"}));
+  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Manual"}));});
   fireEvent.change(screen.getByLabelText("Manual points (chord / value JSON)"),{target:{value:'[{"chord":0,"value":51}]'}});
   fireEvent.click(screen.getByRole("button",{name:"Generate"}));
   await waitFor(()=>expect(error).toHaveBeenCalledWith(expect.stringContaining("−50 to 50")));
@@ -478,7 +479,72 @@ it("switches transpose modes and independently refreshes BPM and timing markers"
   expect(invoke).toHaveBeenCalledWith("converter_request",expect.objectContaining({path:"/api/settings",body:expect.objectContaining({transpose_mode:"none",show_bpm_changes_as_comments:false,show_tempo_timing_marks:false,break_lines_how:"automatically"})}));
   expect(invoke).not.toHaveBeenCalledWith("app_command",expect.anything());
 });
-it("edits game transpose values while preserving saved pitch-shift signs",async()=>{
+it("restores grouping and manual edits only for the selected MIDI, then resets that song",async()=>{
+  const original=vi.mocked(invoke).getMockImplementation()!;
+  const saved={quantize:77,sequential_quantizes:true,manual_transpose_points:[{chord:5,value:-9}]};
+  vi.mocked(invoke).mockImplementation(async(command,args)=>{
+    const {midiFilename,path}=args as {midiFilename?:string;path?:string}??{};
+    if(path==="/api/midi-files")return {midi_files:[file,{...file,filename:"other.mid"}]};
+    if(command==="manual_transposes"&&midiFilename==="test.mid")return {token:"A",settings:saved};
+    return original(command,args);
+  });
+  const error=vi.fn();
+  await act(async()=>{render(<Converter active onError={error}/>);});
+  fireEvent.click(screen.getByRole("button",{name:"Sheets"}));
+  fireEvent.click(screen.getByRole("button",{name:"Manual"}));
+  const choose=(value:string)=>act(async()=>{fireEvent.change(screen.getByLabelText("MIDI"),{target:{value}});});
+  const quantize=screen.getByLabelText<HTMLInputElement>("Chord grouping (ms)");
+  const sequential=screen.getByLabelText<HTMLInputElement>("Sequential chord grouping");
+  await choose("test.mid");
+  expect(screen.getByLabelText<HTMLInputElement>("Game transpose at chord 5").value).toBe("9");
+  expect(quantize.value).toBe("77");
+  expect(sequential.checked).toBe(true);
+  await choose("other.mid");
+  expect(screen.queryByLabelText("Game transpose at chord 5")).toBeNull();
+  expect(quantize.value).toBe("35");
+  expect(sequential.checked).toBe(false);
+  await choose("test.mid");
+  fireEvent.click(screen.getByRole("button",{name:"Original"}));
+  expect(quantize.value).toBe("35");
+  expect(sequential.checked).toBe(false);
+  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Manual"}));});
+  expect(quantize.value).toBe("77");
+  fireEvent.click(sequential);
+  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Add transpose point"}));});
+  expect(error).toHaveBeenCalledWith(expect.stringContaining("chord grouping"));
+  fireEvent.click(sequential);
+  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Reset manual transposes"}));});
+  expect(invoke).toHaveBeenCalledWith("generate_sheet",expect.objectContaining({
+    midiFilename:"test.mid",manualEdit:"A",settings:expect.objectContaining({transpose_mode:"manual",manual_transpose_points:[]})
+  }));
+  expect(screen.queryByLabelText("Game transpose at chord 5")).toBeNull();
+});
+
+it("ignores stale manual point reads and commits advanced edits before the first preview",async()=>{
+  const original=vi.mocked(invoke).getMockImplementation()!;
+  let stale:(value:unknown)=>void=()=>{};
+  vi.mocked(invoke).mockImplementation(async(command,args)=>{
+    const {midiFilename,path}=args as {midiFilename?:string;path?:string}??{};
+    if(path==="/api/midi-files")return {midi_files:[file,{...file,filename:"other.mid"}]};
+    if(command==="manual_transposes"&&midiFilename==="test.mid")return new Promise(resolve=>{stale=resolve;});
+    return original(command,args);
+  });
+  await act(async()=>{render(<Converter active onError={vi.fn()}/>);});
+  fireEvent.click(screen.getByRole("button",{name:"Sheets"}));
+  fireEvent.click(screen.getByRole("button",{name:"Manual"}));
+  fireEvent.change(screen.getByLabelText("MIDI"),{target:{value:"test.mid"}});
+  await act(async()=>{fireEvent.change(screen.getByLabelText("MIDI"),{target:{value:"other.mid"}});});
+  await act(async()=>{stale({token:"stale",settings:{manual_transpose_points:[{chord:4,value:9}]}});});
+  expect(screen.queryByLabelText("Game transpose at chord 4")).toBeNull();
+  const json=screen.getByLabelText("Manual points (chord / value JSON)");
+  fireEvent.change(json,{target:{value:'[{"chord":4,"value":-8}]'}});
+  await act(async()=>{fireEvent.blur(json);});
+  expect(invoke).toHaveBeenCalledWith("generate_sheet",expect.objectContaining({
+    midiFilename:"other.mid",manualEdit:"file",settings:expect.objectContaining({manual_transpose_points:[{chord:4,value:8}]})
+  }));
+});
+
+it("recovers legacy global points explicitly, saves edits per song and preserves pitch signs",async()=>{
   const original=vi.mocked(invoke).getMockImplementation()!;
   vi.mocked(invoke).mockImplementation(async(command,args)=>{
     if((args as {path?:string;body?:unknown})?.path==="/api/settings"&&!(args as {body?:unknown})?.body)return {transpose_mode:"manual",manual_transpose_points:[{chord:0,value:-3},{chord:8,value:2}]};
@@ -486,15 +552,17 @@ it("edits game transpose values while preserving saved pitch-shift signs",async(
   });
   await act(async()=>{render(<Converter active onError={vi.fn()}/>);});
   fireEvent.click(screen.getByRole("button",{name:"Sheets"}));
-  fireEvent.change(screen.getByLabelText("MIDI"),{target:{value:"test.mid"}});
+  await act(async()=>{fireEvent.change(screen.getByLabelText("MIDI"),{target:{value:"test.mid"}});});
+  expect(screen.queryByLabelText("Game transpose at chord 0")).toBeNull();
+  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Import legacy points"}));});
   expect((screen.getByLabelText("Game transpose at chord 0") as HTMLInputElement).value).toBe("3");
   expect((screen.getByLabelText("Game transpose at chord 8") as HTMLInputElement).value).toBe("-2");
   fireEvent.change(screen.getByLabelText("Game transpose at chord 8"),{target:{value:"-5"}});
-  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Generate"}));});
+  await act(async()=>{fireEvent.blur(screen.getByLabelText("Game transpose at chord 8"));});
   const raw=[{chord:0,value:-3},{chord:8,value:5}];
-  expect(invoke).toHaveBeenCalledWith("generate_sheet",expect.objectContaining({settings:expect.objectContaining({manual_transpose_points:raw})}));
+  expect(invoke).toHaveBeenCalledWith("generate_sheet",expect.objectContaining({manualEdit:"file-v1",settings:expect.objectContaining({manual_transpose_points:raw})}));
   await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Save settings"}));});
-  expect(invoke).toHaveBeenCalledWith("converter_request",expect.objectContaining({path:"/api/settings",body:expect.objectContaining({manual_transpose_points:raw})}));
+  expect(invoke).toHaveBeenCalledWith("converter_request",expect.objectContaining({path:"/api/settings",body:expect.not.objectContaining({manual_transpose_points:expect.anything()})}));
   expect((screen.getByLabelText("Game transpose at chord 0") as HTMLInputElement).value).toBe("3");
 });
 it.each([[{auto_transpose:false,multi_transpose:true},"Original"],[{multi_transpose:true},"Multi"],[{transpose_mode:"manual",auto_transpose:false},"Manual"]])("loads legacy transpose preferences %j",async(saved,label)=>{
@@ -727,4 +795,32 @@ it("shows targeted YouTube sign-in recovery actions on bot-check failures",async
   expect(screen.getByText("YouTube cookies.txt saved.")).toBeTruthy();
   await act(async()=>{fireEvent.click(within(failed).getByRole("button",{name:"Open cookies.txt"}));});
   expect(invoke).toHaveBeenCalledWith("converter_open_cookies");
+});
+
+it("ignores older library responses and loads history rows in batches",async()=>{
+  const original=vi.mocked(invoke).getMockImplementation()!;
+  let reads=0,resolveOld:(value:unknown)=>void=()=>{};
+  const history=Array.from({length:51},(_,i)=>({timestamp:4,type:"midi",midi_name:i+".mid"}));
+  vi.mocked(invoke).mockImplementation(async(command,args)=>{
+    const path=(args as {path?:string})?.path;
+    if(path==="/api/midi-files"){
+      reads++;
+      if(reads===2)return new Promise(resolve=>{resolveOld=resolve;});
+      return {midi_files:[{...file,video_title:"Load "+reads}]};
+    }
+    if(path?.startsWith("/api/history?"))return history;
+    return original(command,args);
+  });
+  await act(async()=>{render(<Converter active onError={vi.fn()}/>);});
+  fireEvent.click(screen.getByRole("button",{name:"Library"}));
+  expect(reads).toBe(1);
+  await act(async()=>{fireEvent.focus(window);fireEvent.focus(window);});
+  await act(async()=>{resolveOld({midi_files:[file]});});
+  expect(screen.getByRole("heading",{name:"Load 3"})).toBeTruthy();
+  fireEvent.click(screen.getByText("Conversion history (51)"));
+  expect(screen.queryByText("50.mid")).toBeNull();
+  fireEvent.click(screen.getByText("Show more history"));
+  const row=screen.getByText("50.mid").parentElement!;
+  await act(async()=>{fireEvent.click(within(row).getByText("Delete"));});
+  expect(invoke).toHaveBeenCalledWith("converter_request",{path:"/api/history/delete",method:"POST",body:{timestamp:4,type:"midi",midi_filename:"50.mid"}});
 });
