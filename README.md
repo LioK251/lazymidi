@@ -16,8 +16,8 @@
 | Platform | Packages |
 | --- | --- |
 | **Windows x64** | Installer and portable ZIP. Extract the entire ZIP and keep `_up_` beside `lazymidi.exe`. |
-| **macOS 14+** | Experimental DMGs for Apple Silicon and Intel. |
-| **Linux x64** | Experimental `.deb` and AppImage. |
+| **macOS 14+** | Choose the `aarch64` DMG for Apple Silicon or `x86_64` for Intel. |
+| **Linux x64** | Install the `.deb` package or run the AppImage. |
 | **Chromium extension** | Extract the converter extension ZIP and [load the unpacked folder](extension/README.md). |
 
 Windows builds are unsigned, and macOS builds use ad-hoc signing. The macOS packages include the Wooting Analog SDK. Install the SDK separately on Windows and Linux. [Platform details](#platform-status)
@@ -143,7 +143,7 @@ Writes use a same-directory temporary file, sync, atomic replacement, and one `.
 
 | Feature | Windows 11 x64 | Linux ALSA / X11 / Wayland | macOS Intel / Apple Silicon |
 |---|---|---|---|
-| Desktop build | Built locally | Experimental x64 .deb/AppImage; packaged startup verified, hardware QA pending | Experimental Apple Silicon/Intel DMGs; native startup verified, hardware QA pending |
+| Desktop build | x64 installer and portable ZIP | x64 Debian package and AppImage | Apple Silicon and Intel DMGs |
 | MIDI input/output | WinMM adapter | ALSA adapter | CoreMIDI adapter |
 | QWERTY output | SendInput, target integrity restrictions | uinput, device permissions and target/compositor restrictions | CoreGraphics, Accessibility required |
 | Wooting input | Install the compatible SDK | Install the SDK and configure HID permissions | SDK bundled with the DMG |
