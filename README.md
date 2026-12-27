@@ -3,7 +3,7 @@
 <p align="center">Play virtual piano with a MIDI controller or Wooting keyboard, convert piano audio to MIDI, and make sheets and piano-roll videos.</p>
 <p align="center">
   <a href="https://github.com/LioK251/lazymidi/releases/latest"><strong>Download</strong></a> ·
-  <a href="https://lazymidi.vercel.app/">Website</a> ·
+  <a href="https://lazywork.cv/">Website</a> ·
   <a href="docs/optional-modules.md">Setup guide</a>
 </p>
 
