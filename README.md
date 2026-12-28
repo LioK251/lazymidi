@@ -11,7 +11,7 @@
 
 ## Download
 
-[**Get lazymidi 0.2.9**](https://github.com/LioK251/lazymidi/releases/tag/v0.2.9) · [Release notes](docs/releases/0.2.9.md)
+[**Download the latest release**](https://github.com/LioK251/lazymidi/releases/latest) · [0.3.0 release notes](docs/releases/0.3.0.md)
 
 | Platform | Packages |
 | --- | --- |
@@ -51,9 +51,15 @@ Open **Convert → Library** and choose **Sheet**. If the sheet opens in the pre
 
 ### Practice one hand
 
-Use **Left** or **Right** to mute a hand. To correct a note, open the song preview in **Library**, choose **Edit hands**, then click the falling note or select it near the playhead. Choose **Assign left**, **Assign right** or **Use estimate**. The score, playback, Visualizer and video exports share your corrections.
+Use **Left** or **Right** to mute a hand. To correct a note, open the song preview in **Library**, choose **Edit hands**, then click the note or select it near the playhead. Choose **Assign left**, **Assign right** or **Use estimate**. The score, playback, Visualizer and video exports share your corrections.
 
 Choose **Edit hands → Export split-hand MIDI** to save a copy with separate hand tracks. **Library → Export** saves the original MIDI.
+
+### Customize the visualizer
+
+Open a song preview in **Library** and choose **Appearance**. Select **Lumen** for pearl keys and glass notes. Notes fall by default. Choose **Note direction → Rising** to watch them grow from the keys during playback.
+
+Under **Background & Sheet Music → Background type**, pick any of the six piano styles. For example, choose **Supernova** to put its eclipse behind Lumen’s keyboard. Playback and rendered videos use the same combination. [Visualizer guide](docs/optional-modules.md#visualizer-and-browser-extension)
 
 ### Resume a manual transpose
 

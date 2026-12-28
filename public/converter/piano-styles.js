@@ -18,13 +18,6 @@
       white: ['#ffffff', '#f6f4e9', '#e8e5d8'], black: ['#5a6071', '#3b4050', '#252b36'],
       grid: 'rgba(70,76,90,0.13)', border: '#b9b6a9', label: '#666a75', paper: true,
     },
-    watercolor: {
-      name: 'Watercolor', description: 'Soft washes & flowing color',
-      background: ['#f2f4f2', '#e7efed', '#dbe7e5'], accent: '#678f9d',
-      colors: [[104,137,180], [177,117,145], [105,155,134], [200,164,105], [153,130,177], [199,137,121], [94,157,167], [154,165,112]],
-      white: ['#fbfcf8', '#edf2ed', '#d7e2dc'], black: ['#637674', '#415654', '#314341'],
-      grid: 'rgba(90,119,121,0.12)', border: '#b2c4bf', label: '#5c7772', paper: true,
-    },
     symphony: {
       name: 'Symphony', description: 'Gilded ribbons & a living score',
       background: ['#ece1d2', '#fffaf0', '#f5e8d7'], accent: '#c39148',
@@ -44,17 +37,25 @@
       white: ['#111929', '#3e495b', '#212938'], black: ['#04060b', '#151b26', '#030409'],
       grid: 'rgba(159,190,230,0.045)', border: '#090d16', label: '#d4dfed', reactive: true,
     },
+    lumen: {
+      name: 'Lumen', description: 'Liquid light & pearl keys',
+      background: ['#030409', '#080915', '#171927'], accent: '#e5e8ff', colors: classic.colors,
+      white: ['#777c8b', '#b7bdcc', '#e4e6eb'], black: ['#242735', '#0c0d14', '#05050a'],
+      grid: 'transparent', border: '#353846', label: '#515562', reactive: true,
+    },
   };
   const normalize = value => Object.prototype.hasOwnProperty.call(styles, value) ? value : 'resonance';
+  const normalizeBackground = value => typeof value === 'string' &&
+    (Object.prototype.hasOwnProperty.call(styles, value) || ['solid', 'spotlight', 'image', 'video'].includes(value)) ? value : 'theme';
   const keyboardStyles = {
     theme: 'Match theme',
     classic: 'Classic',
     ivory: 'Ivory',
     sketch: 'Drawn (Sketchbook)',
-    watercolor: 'Watercolor',
     symphony: 'Symphony (Ivory & Ebony)',
     supernova: 'Supernova (Eclipse)',
     neon: 'Neon',
+    lumen: 'Lumen (Pearl)',
   };
   const normalizeKeyboard = value => Object.prototype.hasOwnProperty.call(keyboardStyles, value) ? value : 'theme';
   const effectiveKeyboard = (value,theme) => normalizeKeyboard(value)==='theme' && theme==='sketch' ? 'sketch' : normalizeKeyboard(value);
@@ -62,10 +63,10 @@
     theme: 'Match theme',
     classic: 'Classic (Glossy)',
     sketch: 'Drawn (Sketchbook)',
-    watercolor: 'Watercolor',
     symphony: 'Symphony (Ribbons)',
     resonance: 'Resonance (Glass)',
     supernova: 'Supernova (Comets)',
+    lumen: 'Lumen (Glass)',
   };
   const normalizeNoteStyle = value => Object.prototype.hasOwnProperty.call(noteStyles, value) ? value : 'theme';
   const effectiveNoteStyle = (value, theme) => {
@@ -166,6 +167,10 @@
     const palette = keyboard(styleId, styles[normalize(themeId)]);
     canvas.width = 640; canvas.height = 100;
     const whiteWidth = 32;
+    if (styleId === 'lumen' || (styleId === 'theme' && themeId === 'lumen')) {
+      lumenKeyboardPreview(ctx, 640, 5, 95, 20, {});
+      return;
+    }
     ctx.fillStyle = palette.felt; ctx.fillRect(0, 0, 640, 5);
     for (let i = 0; i < 20; i++) {
       const x = i * whiteWidth;
@@ -193,6 +198,7 @@
     let cache = textures.get(ctx);
     if (!cache) { cache = {}; textures.set(ctx, cache); }
     if (cache[kind]) return cache[kind];
+    if (kind === 'caustics') return cache[kind] = ctx.createPattern(caustics(), 'repeat');
     const tile = document.createElement('canvas');
     tile.width = tile.height = 128;
     const brush = tile.getContext('2d');
@@ -223,6 +229,407 @@
     g.addColorStop(1, rgba(color, 0));
     ctx.fillStyle = g;
     ctx.fillRect(-1, -1, 2, 2);
+    ctx.restore();
+  }
+
+  // Tile warped cell boundaries so the light can flow through a key and its note without a seam.
+  function caustics() {
+    const tile = document.createElement('canvas');
+    const size = tile.width = tile.height = 256;
+    const brush = tile.getContext('2d');
+    const pixels = brush.createImageData(size, size);
+    const tau = 2 * Math.PI;
+    const cells = 5;
+    const points = Array.from({length: cells * cells}, (_, i) =>
+      [0.5 + 0.37 * Math.sin(i * 23.41), 0.5 + 0.37 * Math.cos(i * 5.11)]);
+    for (let i = 0; i < size * size; i++) {
+      const u = i % size / size, v = Math.floor(i / size) / size;
+      const x = cells * u + 0.38 * Math.sin(tau * (u + 2*v)) + 0.14 * Math.cos(tau * (4*v - u));
+      const y = cells * v + 0.31 * Math.sin(tau * (2*u - v)) + 0.18 * Math.cos(tau * (v + 4*u));
+      let first = Infinity, second = Infinity;
+      for (let cy = Math.floor(y) - 1; cy <= Math.floor(y) + 1; cy++) {
+        for (let cx = Math.floor(x) - 1; cx <= Math.floor(x) + 1; cx++) {
+          const point = points[(cy + cells) % cells * cells + (cx + cells) % cells];
+          const d = (x - cx - point[0]) ** 2 + (y - cy - point[1]) ** 2;
+          if (d < first) { second = first; first = d; }
+          else if (d < second) second = d;
+        }
+      }
+      const gap = Math.sqrt(second) - Math.sqrt(first);
+      pixels.data[i*4] = pixels.data[i*4+1] = pixels.data[i*4+2] = 255;
+      const intensity = 0.74 + 0.26 * Math.sin(tau * (u + 3*v));
+      pixels.data[i*4+3] = 255 * intensity * (0.7 * Math.exp(-480 * gap * gap) + 0.49 * Math.exp(-8 * gap));
+    }
+    brush.putImageData(pixels, 0, 0);
+    return tile;
+  }
+
+  function refraction(ctx, x, y, w, h, time, pitch, strength) {
+    const scale = w / 26;
+    const dx = (pitch * 79 + 12 * Math.sin(time * 1.67 + pitch)) % 256;
+    const dy = (pitch * 61 + time * 36) % 256;
+    ctx.save();
+    ctx.globalAlpha *= strength;
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.translate(x, 0);
+    ctx.scale(scale, scale * 0.55);
+    ctx.translate(-dx, -dy);
+    ctx.fillStyle = texture(ctx, 'caustics');
+    ctx.fillRect(dx, dy + y / (scale * 0.55), 26, h / (scale * 0.55));
+    ctx.restore();
+  }
+
+  const silver = [244, 247, 255];
+  // Blur once per color. Repeated canvas shadows stall dense passages on software renderers.
+  function lumenBloom(col) {
+    const id = 'lumen:' + col;
+    if (sprites.has(id)) return sprites.get(id);
+    const tile = document.createElement('canvas');
+    tile.width = 240; tile.height = 360;
+    const brush = tile.getContext('2d');
+    brush.globalCompositeOperation = 'lighter';
+    // Keep only the blur in the sprite. A stretched hard edge would double the outline on short taps.
+    brush.save();
+    brush.beginPath(); brush.roundRect(-160, 40, 40, 80, 9);
+    brush.shadowOffsetX = 200;
+    brush.strokeStyle = brush.shadowColor = rgba(col, 0.86);
+    brush.lineWidth = 6;
+    brush.shadowBlur = 29; brush.stroke();
+    brush.shadowBlur = 9; brush.stroke();
+    brush.restore();
+    glow(brush, 120, 260, 114, 90, col, 0.34);
+    glow(brush, 120, 260, 114, 7, col, 0.92);
+    glow(brush, 120, 260, 28, 42, col, 0.88);
+    if (sprites.size >= 128) sprites.delete(sprites.keys().next().value);
+    sprites.set(id, tile);
+    return tile;
+  }
+
+  function lumenNote(ctx, x, y, w, h, col, velocity, active, motion, paper) {
+    const {time, playheadY, rising, midi} = motion;
+    const power = 0.46 + 0.54 * velocity;
+    const top = Math.max(-w*2, y), bottom = Math.min(y + h, playheadY + w*2);
+    const length = bottom - top;
+    if (length <= 0 || top >= playheadY || bottom <= 0) return;
+    ctx.save();
+    const tail = rising ? Math.min(4*w, playheadY - bottom) : -Math.min(4*w, top);
+    if (rising ? tail > 0 : tail < 0) {
+      const from = rising ? bottom : top;
+      const fade = ctx.createLinearGradient(0, from, 0, from + tail);
+      fade.addColorStop(0, rgba(col, 0.17 * power));
+      fade.addColorStop(0.48, rgba(col, 0.045 * power));
+      fade.addColorStop(1, rgba(col, 0));
+      ctx.fillStyle = fade;
+      ctx.fillRect(x, from, w, tail);
+      ctx.fillRect(x, from, 0.8, tail);
+      ctx.fillRect(x+w-0.8, from, 0.8, tail);
+    }
+    // On pale paper the glass needs a shadow underneath its luminous rim.
+    const bloom = lumenBloom(paper ? [32, 26, 47] : col);
+    ctx.save();
+    ctx.globalCompositeOperation = paper ? 'source-over' : 'lighter';
+    ctx.globalAlpha *= power * Math.min(1, 0.43 + length/w) * (paper ? 0.6 : 1);
+    const cap = Math.min(length/2, w*0.5);
+    const sourceCap = 40 + 40*cap/w;
+    ctx.drawImage(bloom, 0,0,120,sourceCap, x-w,top-w,3*w,w+cap);
+    if (length > w) ctx.drawImage(bloom, 0,60,120,40, x-w,top+cap,3*w,length-w);
+    ctx.drawImage(bloom, 0,160-sourceCap,120,sourceCap, x-w,bottom-cap,3*w,w+cap);
+    ctx.restore();
+
+    const glass = ctx.createLinearGradient(x, 0, x+w, 0);
+    glass.addColorStop(0, rgba(col, 0.93));
+    glass.addColorStop(0.12, rgba(col, 0.57));
+    glass.addColorStop(0.29, rgba(col, 0.28));
+    glass.addColorStop(0.68, rgba(col, 0.15));
+    glass.addColorStop(0.90, rgba(col, 0.51));
+    glass.addColorStop(1, rgba(col, 0.95));
+    ctx.beginPath();
+    ctx.roundRect(x, top, w, length, Math.min(w*0.22, length*0.37));
+    if (paper) {
+      ctx.fillStyle = '#171526b0';
+      ctx.fill();
+    }
+    ctx.fillStyle = glass;
+    ctx.fill();
+    ctx.save();
+    ctx.clip();
+    const sheen = ctx.createLinearGradient(x, top, x+w*0.44, top+Math.min(length,w*1.7));
+    sheen.addColorStop(0, 'rgba(255,255,255,0.57)');
+    sheen.addColorStop(0.26, 'rgba(255,255,255,0.08)');
+    sheen.addColorStop(0.29, 'rgba(255,255,255,0.19)');
+    sheen.addColorStop(0.56, 'rgba(255,255,255,0)');
+    ctx.fillStyle = sheen;
+    ctx.fillRect(x, top, w, length);
+    refraction(ctx, x, top, w, length, time, midi, power * Math.min(0.78, length/w));
+    ctx.restore();
+    const rim = ctx.createLinearGradient(x, 0, x+w, 0);
+    rim.addColorStop(0, rgba(silver, 0.98));
+    rim.addColorStop(0.38, rgba(col, 0.92));
+    rim.addColorStop(1, rgba(silver, active ? 1 : 0.83));
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.strokeStyle = rim;
+    ctx.lineWidth = Math.min(length/4, Math.max(1.1, w*0.058));
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function paintLumenKey(ctx, w, h, black, depth, light, time, midi) {
+    const base = black ? styles.lumen.black : styles.lumen.white;
+    const gap = Math.min(0.56, w * 0.03);
+    const radius = Math.min(w*0.13, h*0.07);
+    // The hinge stays at the rail. Only the playing end travels down and hides the lip.
+    const bottom = h - (black ? 0 : 0.8);
+    const front = bottom - h * (black ? 0.155 : 0.075) * (1 - 0.78*depth);
+    const strength = light ? light.alpha * (0.57 + 0.43*light.velocity) * Math.exp(-light.release*13) : 0;
+    if (black) {
+      const spread = w * (0.29 - 0.18*depth);
+      const shadow = ctx.createLinearGradient(-spread, 0, w+spread, 0);
+      shadow.addColorStop(0, '#03061300');
+      shadow.addColorStop(0.22, '#03061373');
+      shadow.addColorStop(0.78, '#03061387');
+      shadow.addColorStop(1, '#03061300');
+      ctx.fillStyle = shadow;
+      ctx.beginPath();
+      ctx.roundRect(-spread, 0, w+2*spread, bottom, w*0.45);
+      ctx.fill();
+      glow(ctx, w/2, bottom, w*0.91, spread*1.4, [8,10,18], 0.69);
+    }
+
+    const edge = ctx.createLinearGradient(0, front, 0, bottom);
+    edge.addColorStop(0, black ? '#08090d' : '#9095a0');
+    edge.addColorStop(0.26, black ? '#21242e' : '#757a85');
+    edge.addColorStop(1, black ? '#040509' : '#464956');
+    ctx.fillStyle = edge;
+    ctx.beginPath();
+    ctx.roundRect(gap, 0, w-2*gap, bottom, [0,0,radius,radius]);
+    ctx.fill();
+
+    const face = ctx.createLinearGradient(0, 0, 0, front);
+    face.addColorStop(0, base[0]);
+    face.addColorStop(0.09, black ? '#10111a' : '#9094a2');
+    face.addColorStop(0.39, base[1]);
+    face.addColorStop(0.72, black ? '#0a0b11' : '#d5d8df');
+    face.addColorStop(0.975, base[2]);
+    face.addColorStop(1, black ? '#232633' : '#b4b9c3');
+    ctx.fillStyle = face;
+    ctx.beginPath();
+    ctx.roundRect(gap, 0, w-2*gap, front, [0,0,radius,radius]);
+    ctx.fill();
+    ctx.save();
+    ctx.clip();
+    if (depth) {
+      ctx.fillStyle = rgba([9,13,26], depth * (black ? 0.42 : 0.29));
+      ctx.fillRect(0, 0, w, front);
+    }
+    if (strength > 0.002) {
+      const shine = ctx.createLinearGradient(0, 0, 0, front);
+      shine.addColorStop(0, rgba(silver, strength));
+      shine.addColorStop(0.2, rgba(light.col, strength));
+      shine.addColorStop(0.83, rgba(light.col, 0.63*strength));
+      shine.addColorStop(1, rgba(light.col, 0.96*strength));
+      ctx.fillStyle = shine;
+      ctx.fillRect(0, 0, w, front);
+      refraction(ctx, 0, 0, w, front, time, midi, strength * 0.52);
+      const sweep = Math.min(1, light.age / 0.18);
+      if (sweep < 1) glow(ctx, w/2, front*(1-(1-sweep)**2), w*0.89, h*0.28, silver, 0.68*(1-sweep)*strength);
+    }
+    const sides = ctx.createLinearGradient(0, 0, w, 0);
+    if (black) {
+      sides.addColorStop(0, '#000107');
+      sides.addColorStop(0.067, '#e5eaff66');
+      sides.addColorStop(0.16, '#c2ccff13');
+      sides.addColorStop(0.56, '#24273905');
+      sides.addColorStop(0.89, '#0000084d');
+      sides.addColorStop(0.956, '#dbe1fa42');
+      sides.addColorStop(1, '#010103');
+    } else {
+      sides.addColorStop(0, '#20243470');
+      sides.addColorStop(0.063, rgba(silver, 0.45 * (1-depth)));
+      sides.addColorStop(0.19, '#c9d0e300');
+      sides.addColorStop(0.83, '#494a5500');
+      sides.addColorStop(0.975, rgba([27,32,46], 0.24+0.27*depth));
+      sides.addColorStop(1, '#1618247a');
+    }
+    ctx.fillStyle = sides;
+    ctx.fillRect(0,0,w,front);
+    if (black) {
+      const gloss = ctx.createLinearGradient(0, h*0.08, w*0.85, h*0.86);
+      gloss.addColorStop(0, '#c7d2ff08');
+      gloss.addColorStop(0.38, '#b4bef126');
+      gloss.addColorStop(0.4, '#7c8ab609');
+      gloss.addColorStop(1, '#12162100');
+      ctx.fillStyle = gloss;
+      ctx.fillRect(0,0,w,front);
+    }
+    ctx.restore();
+    ctx.lineWidth = Math.min(1.2, w*0.055);
+    ctx.strokeStyle = rgba(silver, black ? 0.17 : 0.49*(1-depth));
+    ctx.stroke();
+    if (strength > 0.002) {
+      ctx.strokeStyle = rgba(light.col, strength);
+      ctx.lineWidth = Math.min(2, w*0.09);
+      ctx.stroke();
+    }
+  }
+
+  // Share the two resting key surfaces. Animate only the keys that are moving or lit.
+  const restingKeys = [];
+  function lumenKey(ctx, x, y, w, h, black, depth, light, time, midi) {
+    if (depth || (light && !light.ghosted && light.release < 0.5)) {
+      ctx.save(); ctx.translate(x,y);
+      paintLumenKey(ctx, w, h, black, depth, light, time, midi);
+      ctx.restore();
+      return;
+    }
+    const pad = black ? Math.ceil(w*0.6) : 0;
+    const width = w + 2*pad, height = h + pad;
+    const index = Number(black);
+    let cached = restingKeys[index];
+    if (!cached || cached.w !== w || cached.h !== h) {
+      const tile = document.createElement('canvas');
+      tile.width = Math.ceil(width*2); tile.height = Math.ceil(height*2);
+      const brush = tile.getContext('2d');
+      brush.scale(tile.width/width, tile.height/height);
+      brush.translate(pad, 0);
+      paintLumenKey(brush, w, h, black, 0, null);
+      cached = restingKeys[index] = {w,h,tile};
+    }
+    ctx.drawImage(cached.tile, x-pad, y, width, height);
+  }
+
+  // A single white diffraction pattern can be composited over any hand or track color.
+  let starburst;
+  function makeStarburst() {
+    const tile = document.createElement('canvas');
+    tile.width = tile.height = 384;
+    const brush = tile.getContext('2d');
+    brush.translate(192, 192);
+    brush.globalCompositeOperation = 'lighter';
+    glow(brush, 0, 0, 87, 87, silver, 0.48);
+    glow(brush, 0, 0, 35, 35, silver, 1);
+    glow(brush, 0, 0, 32, 27, silver, 1);
+    for (let i = 0; i < 12; i++) {
+      brush.rotate(Math.PI / 6);
+      const length = i % 3 === 0 ? 188 : 140 + 30 * Math.cos(i*8);
+      glow(brush, 0, 0, length, 1.3, silver, 0.13);
+      brush.beginPath();
+      brush.moveTo(0, 0); brush.lineTo(length, -13); brush.lineTo(length, 13); brush.closePath();
+      const beam = brush.createLinearGradient(0, 0, length, 0);
+      beam.addColorStop(0, 'rgba(255,255,255,0.24)');
+      beam.addColorStop(0.6, 'rgba(255,255,255,0.04)');
+      beam.addColorStop(1, 'rgba(255,255,255,0)');
+      brush.fillStyle = beam; brush.fill();
+    }
+    return tile;
+  }
+
+  function lumenSky(ctx, width, y, time, expression, particles) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    // Thin folds of light behind the lanes move together with the song clock.
+    const tide = 0.02 * Math.sin(time*0.53) - 0.05*expression.bass;
+    const veil = ctx.createLinearGradient(0, y*0.38, 0, y);
+    veil.addColorStop(0, '#778ee400');
+    veil.addColorStop(0.6, '#939dff12');
+    veil.addColorStop(1, '#c4cfff00');
+    ctx.strokeStyle = veil;
+    for (let i = 0; i < 16; i++) {
+      const p = i/15;
+      ctx.globalAlpha = (1 - p*0.83) * (0.7 + 0.5*expression.energy);
+      ctx.lineWidth = 0.7 + 3*p;
+      ctx.beginPath();
+      ctx.moveTo(0, y*(0.49 + p*0.32 - tide));
+      ctx.bezierCurveTo(width*0.31, y*(0.93 + tide + p*0.16), width*0.44, y*(0.70-p*0.31), width*0.62, y*1.02);
+      ctx.moveTo(width, y*(0.44 + p*0.41 + tide));
+      ctx.bezierCurveTo(width*0.74, y*(1.03 - p*0.35), width*0.68, y*(0.69 - tide + p*0.23), width*0.43, y*1.03);
+      ctx.stroke();
+    }
+    if (particles) {
+      ctx.fillStyle = '#e3e9ff';
+      for (let i = 1; i <= 155; i++) {
+        const phase = i*2.13 + time*0.65;
+        const x = width*((i*0.618034)%1) + Math.cos(phase)*4;
+        const p = (i*i*0.414214 + time*(0.01 + 0.004*(i%7))) % 1;
+        const size = (0.5 + (i%5)*0.23) * Math.min(1.7, width/1060);
+        ctx.globalAlpha = Math.sin(p*Math.PI) * (0.31 + 0.25*Math.sin(phase));
+        ctx.beginPath(); ctx.arc(x, y*(1-p), size*0.52, 0, Math.PI*2); ctx.fill();
+        if (i%11 === 0) {
+          ctx.fillRect(x-0.45, y*(1-p)-size*2.4, 0.9, size*4.8);
+          ctx.fillRect(x-size*1.7, y*(1-p)-0.45, size*3.4, 0.9);
+        }
+      }
+    }
+    ctx.restore();
+  }
+
+  function lumenLights(ctx, width, y, time, expression, particles, still, layout) {
+    const unit = Math.max(10, width/52);
+    const t = still ? 0 : time;
+    const railSize = Math.max(1.5, unit*0.092);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const rail = ctx.createLinearGradient(0, y-unit*1.5, 0, y+unit*0.62);
+    rail.addColorStop(0, '#b4c3ff00');
+    rail.addColorStop(0.55, '#b6c4ff1a');
+    rail.addColorStop(0.705, '#f4f6ffa3');
+    rail.addColorStop(0.76, '#d9e2ff38');
+    rail.addColorStop(1, '#b6c4ff00');
+    ctx.fillStyle = rail;
+    ctx.fillRect(0, y-unit*1.5, width, unit*2.12);
+    ctx.beginPath();
+    for (let i = 0; i <= 160; i++) {
+      const f = i/160;
+      const wave = Math.sin(f*29+t*1.2) + 0.48*Math.sin(f*84-t*1.6);
+      ctx.lineTo(f*width, y + railSize*0.16*wave);
+    }
+    ctx.strokeStyle = 'rgba(190,209,255,0.29)';
+    ctx.lineWidth = railSize*2.2;
+    ctx.stroke();
+    ctx.strokeStyle = '#f5f7ff';
+    ctx.lineWidth = railSize;
+    ctx.stroke();
+
+    const balance = Math.min(1, Math.sqrt(4 / Math.max(1, Object.keys(expression.keys).length)));
+    for (const n in expression.keys) {
+      const key = expression.keys[n], kl = layout[n];
+      const x = kl.x + kl.width/2;
+      const attack = still ? 0 : Math.exp(-key.age*7);
+      const power = (0.44 + 0.56*key.velocity) * key.alpha * (0.18 + 0.82*Math.exp(-key.release*13));
+      if (power < 0.01) continue;
+      const bloom = lumenBloom(key.col);
+      ctx.globalAlpha = balance * power * (0.58 + 0.25*attack);
+      ctx.drawImage(bloom, 0,160,240,200, x-4*unit,y-unit*10/3,8*unit,unit*20/3);
+      const force = power * (0.32 + 0.57*attack) * Math.exp(-key.release*10);
+      if (force < 0.01 || still) continue;
+      if (!starburst) starburst = makeStarburst();
+      const r = unit * (3.3 + key.velocity + attack);
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(Math.sin(n * 1.43 + t*0.6) * 0.25);
+      ctx.globalAlpha = Math.min(1, force*balance);
+      ctx.drawImage(starburst, -r, -r, 2*r, 2*r);
+      ctx.restore();
+    }
+    ctx.globalAlpha = 1;
+    if (particles && !still) {
+      for (const {kl, col, age, seed, note} of expression.strikes.slice(-14)) {
+        const count = 6 + Math.round(13*note.velocity);
+        for (let i = 0; i < count; i++) {
+          const phase = seed*2.17 + i*7.43;
+          const p = age / (0.56 + 0.29*Math.sin(phase));
+          if (p >= 1) continue;
+          const drift = Math.cos(phase*4);
+          const x = kl.x + kl.width/2 + unit*(drift*p*2 + Math.sin(phase+p*3)*0.25);
+          const height = unit*(1.4+note.velocity)*(1 + 0.65*Math.sin(phase*3));
+          const py = y - height*p*(2.2-p*1.3);
+          const size = unit*(0.024+0.024*Math.sin(phase*2)**2)*(1-p);
+          ctx.fillStyle = rgba(i%3 ? silver : col, (1-p)**1.4);
+          ctx.beginPath();
+          ctx.ellipse(x, py, size, size*(1 + 3*(1-p)**4), drift*0.73, 0, Math.PI*2);
+          ctx.fill();
+        }
+      }
+    }
     ctx.restore();
   }
 
@@ -300,7 +707,12 @@
     const ctx = layer.getContext('2d', {alpha: false});
     ctx.fillStyle = gradient;
     ctx.fillRect(0, 0, w, layer.height);
-    if (style === 'symphony') {
+    if (style === 'lumen') {
+      ctx.globalCompositeOperation = 'lighter';
+      glow(ctx, 0.15*w, h, 0.48*w, 0.85*h, [69,99,173], 0.16);
+      glow(ctx, 0.87*w, h, 0.49*w, 0.92*h, [116,81,179], 0.16);
+      glow(ctx, 0.52*w, h, 0.46*w, 0.46*h, [133,152,217], 0.1);
+    } else if (style === 'symphony') {
       const light = ctx.createLinearGradient(0, 0, w * 0.78, h * 0.56);
       light.addColorStop(0, '#8e532c38'); light.addColorStop(0.24, '#fff7dcb0');
       light.addColorStop(0.41, '#fffdf0cc'); light.addColorStop(0.67, '#fff4d738'); light.addColorStop(1, '#a5612617');
@@ -874,8 +1286,13 @@
     ctx.drawImage(tile, x - px, y - py, width + px * 2, height + py * 2);
   }
 
-  function note(ctx, styleId, x, y, width, height, color, velocity, active, seed = 0, motion = null) {
+  function note(ctx, styleId, x, y, width, height, color, velocity, active, seed = 0, motion = null, paper = false) {
     styleId = normalize(styleId);
+    if (styleId === 'lumen') {
+      lumenNote(ctx, x, y, width, height, color, velocity, active,
+        motion ?? {time: 0, playheadY: y + height, midi: seed}, paper);
+      return;
+    }
     if (styleId === 'symphony' || styleId === 'supernova') {
       drawSprite(ctx, styleId, x, y, width, height, color, velocity, active);
       return;
@@ -889,34 +1306,19 @@
       const sway = Math.min(0.8, width * 0.07);
       ctx.translate(Math.sin(phase) * sway, Math.cos(phase * 0.7) * 0.45);
     }
-    const radius = Math.min(
-      styleId === 'watercolor' ? 9 : 3,
-      width / 2,
-      height / 2,
-    );
+    const radius = Math.min(3, width / 2, height / 2);
     ctx.beginPath();
     if (styleId === 'sketch') {
       sketchShape(ctx,x,y,width,height,phase);
     } else {
       ctx.roundRect(x, y, width, height, radius);
     }
-    if (styleId === 'watercolor') {
-      const wash = ctx.createLinearGradient(x, y, x + width, y + height);
-      wash.addColorStop(0, rgba(color, 0.65));
-      wash.addColorStop(0.38, rgba(color, 0.24 + velocity * 0.2));
-      wash.addColorStop(1, rgba(color, active ? 0.8 : 0.6));
-      ctx.fillStyle = wash;
-      ctx.fill();
-      ctx.strokeStyle = rgba(color, 0.36);
-      ctx.lineWidth = 1.4;
+    if (paper && color[0]*0.299 + color[1]*0.587 + color[2]*0.114 > 165) {
+      ctx.strokeStyle = '#31223799';
+      ctx.lineWidth = 2.6;
       ctx.stroke();
-      ctx.clip();
-      ctx.fillStyle = rgba(color, 0.10);
-      ctx.beginPath();
-      ctx.ellipse(x + width * 0.65, y + height * 0.45, width * 0.6, height * 0.42, 0.18, 0, Math.PI * 2);
-      ctx.fill();
-      paper(ctx, x + width, y + height);
-    } else if (styleId === 'sketch') {
+    }
+    if (styleId === 'sketch') {
       ctx.fillStyle = rgba(color, active ? 0.24 : 0.12);
       ctx.fill();
       ctx.strokeStyle = rgba(color, 0.83);
@@ -977,16 +1379,42 @@
     ctx.restore();
   }
 
-  function preview(canvas, id) {
+  function lumenKeyboardPreview(ctx, width, y, height, count, keys) {
+    const w = width / count;
+    const layout = {};
+    for (let i = 0; i < count; i++) {
+      layout[i] = {x:i*w, width:w};
+      lumenKey(ctx, i*w, y, w, height, false, keys[i] ? 1 : 0, keys[i], 1, i);
+    }
+    for (let i = 1; i < count; i++) {
+      if (![0,3].includes(i % 7)) lumenKey(ctx, (i-0.29)*w, y, w*0.58, 0.67*height, true, 0, null, 1, i);
+    }
+    lumenLights(ctx, width, y, 1, {keys, strikes:[]}, true, false, layout);
+  }
+
+  function preview(canvas, id, settings = {}) {
     const ctx = canvas.getContext('2d');
     const theme = styles[id];
-    const width = 320, height = 140, keyY = 111;
+    const width = 320, height = 140, keyY = id === 'lumen' ? 98 : 111;
     canvas.width = width * 2; canvas.height = height * 2;
     ctx.scale(2, 2);
     const bg = ctx.createLinearGradient(0, 0, 0, height);
     theme.background.forEach((color, i) => bg.addColorStop(i / 2, color));
     if (theme.reactive) ctx.drawImage(backdrop(id, width, keyY, bg), 0, 0);
     else { ctx.fillStyle = bg; ctx.fillRect(0, 0, width, height); }
+    if (id === 'lumen') {
+      const colors = settings.hand_color_mode === 'tracks' ? theme.colors :
+        [parseHex(settings.hand_left_color) || [56,189,248], parseHex(settings.hand_right_color) || [244,114,182]];
+      lumenSky(ctx, width, keyY, 1, {energy:0.5, bass:0.4}, true);
+      const keys = {};
+      for (const [i, y, bottom, c] of [[2,-8,29,0],[4,32,keyY,0],[6,8,43,0],[9,18,58,1],[11,54,keyY,1],[12,-8,30,1],[14,36,55,1]]) {
+        const active = bottom === keyY;
+        if (active) keys[i] = {col:colors[c], alpha:1, velocity:0.9, age:0.12, release:0};
+        note(ctx, id, i*20+1, y, 18, bottom-y, colors[c], 0.9, active, i, {time:1, playheadY:keyY, rising:settings.direction==='rising', midi:i});
+      }
+      lumenKeyboardPreview(ctx, width, keyY, height-keyY, 16, keys);
+      return;
+    }
     const colors = theme.reactive ? [[56,189,248], [244,114,182]] : theme.colors;
     if (id === 'resonance') {
       atmosphere(ctx, width, keyY, 1.2, 0.8, 0.55, true, [], colors);
@@ -1019,5 +1447,5 @@
     ctx.fillStyle = theme.accent; ctx.fillRect(0, keyY, width, 2);
   }
 
-  window.PianoStyles = { styles, normalize, keyboardStyles, normalizeKeyboard, effectiveKeyboard, noteStyles, normalizeNoteStyle, effectiveNoteStyle, sheetStyles, normalizeSheetStyle, effectiveSheetStyle, keyColor, keyboard, keyboardDetail, keyboardPreview, note, paper, backdrop, eclipse, manuscript, arrangeStaff, staff, glow, atmosphere, resonance, strike, keyLight, preview };
+  window.PianoStyles = { styles, normalize, normalizeBackground, keyboardStyles, normalizeKeyboard, effectiveKeyboard, noteStyles, normalizeNoteStyle, effectiveNoteStyle, sheetStyles, normalizeSheetStyle, effectiveSheetStyle, keyColor, keyboard, keyboardDetail, keyboardPreview, note, paper, backdrop, eclipse, manuscript, arrangeStaff, staff, glow, atmosphere, resonance, strike, keyLight, lumenKey, lumenLights, lumenSky, preview };
 })();

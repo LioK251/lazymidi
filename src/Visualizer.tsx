@@ -88,6 +88,8 @@ export default function Visualizer(){
   useEffect(()=>{if(player.current)frame.current?.contentWindow?.postMessage({type:"converter-appearance",settings:Object.fromEntries(Object.entries(settings).filter(([key])=>visualizerSetting(key)))},location.origin);},[settings]);
   function setting(key:string,value:unknown){edit({[key]:value});}
   const style=String(settings.visualizer_style??"resonance");const scene=(settings.visualizer_scenes as Record<string,Values>??{})[style]??{};
+  const rising=style==="lumen"&&scene.direction==="rising";
+  const background=window.PianoStyles.normalizeBackground(scene.mode||settings.visualizer_background);
   function updateScene(changes:Values,reset=false){
     const scenes=settingsRef.current.visualizer_scenes as Record<string,Values>??{};
     setting("visualizer_scenes",{...scenes,[style]:reset?changes:{...scenes[style],...changes}});
@@ -97,6 +99,7 @@ export default function Visualizer(){
     updateScene({
       keyboard:scene.keyboard??"theme",
       ...(scene.notes!=null?{notes:scene.notes}:{}),
+      ...(scene.direction!=null?{direction:scene.direction}:{}),
       mode:"theme",
       ...(scene.sheet!=null?{sheet:scene.sheet}:{}),
       ...(scene.sheet_style!=null?{sheet_style:scene.sheet_style}:{}),
@@ -116,21 +119,22 @@ export default function Visualizer(){
         }}/>}
         <dialog className="visualizer-appearance" aria-labelledby="visualizer-appearance-title" ref={appearance} onClose={()=>{flush();frame.current?.contentWindow?.postMessage({type:"converter-appearance-closed"},location.origin);}}>
           <div className="section-heading"><h2 id="visualizer-appearance-title">Appearance</h2><button onClick={()=>appearance.current?.close()}>Done</button></div>
-          <h2>Theme</h2><StylePreviews value={style} onChange={chooseStyle}/>
+          <h2>Theme</h2><StylePreviews value={style} settings={settings} onChange={chooseStyle}/>
           <div className="converter-options appearance-quick-row">
             <label className="field">Key style<select value={window.PianoStyles.normalizeKeyboard(scene.keyboard)} onChange={e=>sceneSetting("keyboard",e.target.value)}>{Object.entries(window.PianoStyles.keyboardStyles).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
             <label className="field">Note style<select value={window.PianoStyles.normalizeNoteStyle(scene.notes)} onChange={e=>sceneSetting("notes",e.target.value)}>{Object.entries(window.PianoStyles.noteStyles).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
+            {style==="lumen"&&<label className="field">Note direction<select value={rising?"rising":"falling"} onChange={e=>sceneSetting("direction",e.target.value)}><option value="falling">Falling</option><option value="rising">Rising</option></select></label>}
             <label className="toggle"><input type="checkbox" checked={settings.visualizer_on_top===true} onChange={e=>{const value=e.target.checked;void invoke("overlay_options",{kind:"visualizer",top:value}).then(()=>setting("visualizer_on_top",value)).catch(e=>setError(api.errorText(e)));}}/>Stay on top</label>
           </div>
           <div className="button-row">
             <button className="primary" disabled={busy} onClick={()=>void run(saveSettings)}>Save appearance</button>
             <button disabled={!selected||busy} onClick={sendVisualizer}>Reload visualizer</button>
             <button disabled={busy} onClick={()=>void run(async()=>{const value=await dialog<{url?:string;type?:string}|null>("converter_pick",{kind:"background",device:null});if(value?.url)updateScene({mode:value.type??"image",media_type:value.type??"image",media_url:value.url});})}>Choose background…</button>
-            <button disabled={busy||!scene.media_url} onClick={resetBackground}>Reset background</button>
+            <button disabled={busy||(background==="theme"&&!scene.media_url)} onClick={resetBackground}>Reset background</button>
           </div>
           <details className="appearance-group"><summary>Notes &amp; Colors</summary><div className="converter-options">
             <label className="field">Note coloring<select value={String(settings.hand_color_mode)} onChange={e=>setting("hand_color_mode",e.target.value)}><option value="hands">Left / right hand</option><option value="tracks">By track</option></select></label>
-            <label className="field">Falling speed<input type="number" min="50" max="800" value={String(settings.visualizer_speed)} onChange={e=>{const speed=e.target.valueAsNumber;if(e.target.validity.valid)setting("visualizer_speed",speed);else setSettings(s=>({...s,visualizer_speed:e.target.value}));}} onBlur={e=>{if(!e.target.validity.valid)setting("visualizer_speed",Math.min(800,Math.max(50,+e.target.value)));}} required/></label>
+            <label className="field">{rising?"Rising speed":"Falling speed"}<input type="number" min="50" max="800" value={String(settings.visualizer_speed)} onChange={e=>{const speed=e.target.valueAsNumber;if(e.target.validity.valid)setting("visualizer_speed",speed);else setSettings(s=>({...s,visualizer_speed:e.target.value}));}} onBlur={e=>{if(!e.target.validity.valid)setting("visualizer_speed",Math.min(800,Math.max(50,+e.target.value)));}} required/></label>
             <label className="field">Left hand color<input type="color" value={String(settings.hand_left_color)} onChange={e=>setting("hand_left_color",e.target.value)}/></label>
             <label className="field">Right hand color<input type="color" value={String(settings.hand_right_color)} onChange={e=>setting("hand_right_color",e.target.value)}/></label>
             <label className="toggle"><input type="checkbox" checked={!!settings.visualizer_labels} onChange={e=>setting("visualizer_labels",e.target.checked)}/>Show key labels</label>
@@ -140,8 +144,10 @@ export default function Visualizer(){
             <label className="toggle"><input type="checkbox" checked={scene.sheet==null?style==="symphony":scene.sheet===true} onChange={e=>sceneSetting("sheet",e.target.checked)}/>Sheet music in background</label>
             <label className="field">Sheet music style<select disabled={!(scene.sheet==null?style==="symphony":scene.sheet===true)} value={window.PianoStyles.normalizeSheetStyle(scene.sheet_style)} onChange={e=>sceneSetting("sheet_style",e.target.value)}>{Object.entries(window.PianoStyles.sheetStyles).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
             <label className="field">Sheet music hit color<input type="color" disabled={!(scene.sheet==null?style==="symphony":scene.sheet===true)} value={String(scene.sheet_hit_color??"#f7ab3e")} onChange={e=>sceneSetting("sheet_hit_color",e.target.value)}/></label>
-            <label className="field">Background type<select value={String(scene.mode??"theme")} onChange={e=>sceneSetting("mode",e.target.value)}>
-              <option value="theme">Match theme</option><option value="solid">Solid color</option><option value="spotlight">Spotlight</option><option value="image">Image</option><option value="video">Video</option>
+            <label className="field">Background type<select value={background} onChange={e=>sceneSetting("mode",e.target.value)}>
+              <option value="theme">Match theme</option>
+              <optgroup label="Piano styles">{Object.entries(window.PianoStyles.styles).map(([id,theme])=><option key={id} value={id}>{theme.name}</option>)}</optgroup>
+              <option value="solid">Solid color</option><option value="spotlight">Spotlight</option><option value="image">Image</option><option value="video">Video</option>
             </select></label>
             <label className="field">Background color<input type="color" value={String(scene.color??"#172033")} onChange={e=>sceneSetting("color",e.target.value)}/></label>
             <label className="field">Ambient effect<select value={String(scene.effect??"none")} onChange={e=>sceneSetting("effect",e.target.value)}>

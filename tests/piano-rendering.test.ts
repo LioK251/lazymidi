@@ -12,6 +12,7 @@ function player(score=false){
   const stack:number[]=[];
   const ctx:any=new Proxy({globalAlpha:1,save(){stack.push(this.globalAlpha);},restore(){this.globalAlpha=stack.pop()??1;},createLinearGradient:()=>({addColorStop(){}}),createRadialGradient:()=>({addColorStop(){}})}, {get(target:any,key){return key in target?target[key]:(target[key]=vi.fn());}});
   ctx.createImageData=vi.fn((w:number,h:number)=>({data:new Uint8ClampedArray(w*h*4)}));
+  ctx.createPattern=vi.fn(()=>({}));
   dom.window.HTMLCanvasElement.prototype.getContext=()=>ctx;
   document.querySelector(".pv-stage")!.getBoundingClientRect=()=>({width:1040,height:500} as DOMRect);
   let clock=1000;
@@ -20,12 +21,12 @@ function player(score=false){
   const images:any[]=[];
   class Image {tagName="IMG";naturalWidth=100;naturalHeight=100;src="";crossOrigin="";onerror=()=>{};onload=()=>{};constructor(){images.push(this);}}
   const window:any={devicePixelRatio:1,matchMedia:()=>reduced,addEventListener:dom.window.addEventListener.bind(dom.window),resolveVisualizerBackground:(path:string)=>path?.startsWith("/visualizer-backgrounds/")?"http://converter.localhost"+path:null};
-  const context={window,document,Image,console,parent:{postMessage:vi.fn()},location:{origin:"http://localhost"},performance:{now:()=>clock},requestAnimationFrame:vi.fn(()=>1),cancelAnimationFrame:vi.fn(),loadSheetsSettingsSync:()=>settings,loadSheetsSettings:async()=>settings,saveSheetsSettings:vi.fn(),setTimeout,clearTimeout,setInterval,clearInterval};
+  const context={window,document,Image,Option:dom.window.Option,console,parent:{postMessage:vi.fn()},location:{origin:"http://localhost"},performance:{now:()=>clock},requestAnimationFrame:vi.fn(()=>1),cancelAnimationFrame:vi.fn(),loadSheetsSettingsSync:()=>settings,loadSheetsSettings:async()=>settings,saveSheetsSettings:vi.fn(),setTimeout,clearTimeout,setInterval,clearInterval};
   for(const file of ["piano-enhancements.js","piano-styles.js"])runInNewContext(readFileSync("public/converter/"+file,"utf8"),context);
   const artwork=window.PianoStyles;artwork.paper=vi.fn();
   const note=vi.spyOn(artwork,"note");const key=vi.spyOn(artwork,"keyboardDetail");
   // Exercise the actual render loop with a controlled clock and MIDI window, without starting audio.
-  const source=readFileSync("public/converter/piano-visualizer.js","utf8").replace(/\}\)\(\);\s*$/,`window.testPlayer={status:toolStatus,render:renderFrame,stop:stopPlayback,setup(notes,time,paused=false){allNotes=notes;maxNoteDuration=10;totalDuration=30;handEstimates=Object.fromEntries(notes.map(n=>[n.id,n.hand]));pauseOffset=time;isPlaying=true;isPaused=paused;startTimeFallback=performance.now()/1000-time;},layout:()=>pianoKeyLayout};})();`);
+  const source=readFileSync("public/converter/piano-visualizer.js","utf8").replace(/\}\)\(\);\s*$/,`window.testPlayer={status:toolStatus,render:renderFrame,stop:stopPlayback,setup(notes,time,paused=false){allNotes=notes;sourceNotes=Object.fromEntries(notes.map(n=>[n.id,n.id]));maxNoteDuration=10;totalDuration=30;handEstimates=Object.fromEntries(notes.map(n=>[n.id,n.hand]));pauseOffset=time;isPlaying=true;isPaused=paused;startTimeFallback=performance.now()/1000-time;},layout:()=>pianoKeyLayout};})();`);
   runInNewContext(source,context);
   return {dom,document,ctx,settings,artwork,note,window,status:window.testPlayer.status,key,reduced,images,render:window.testPlayer.render,setup:window.testPlayer.setup,stop:window.testPlayer.stop,layout:window.testPlayer.layout,advance:()=>{clock+=150;},close:()=>{window.testPlayer.status('');dom.window.close();}};
 }
@@ -236,6 +237,46 @@ it("groups chords once, draws the score behind any style, and lets Symphony opt 
   }finally{p.close();}
 });
 
+it("switches cached backgrounds and score contrast without changing Sketchbook keys or notes",()=>{
+  const p=player();try{
+    const backdrop=vi.spyOn(p.artwork,"backdrop"),staff=vi.spyOn(p.artwork,"staff");
+    const eclipse=vi.spyOn(p.artwork,"eclipse"),manuscript=vi.spyOn(p.artwork,"manuscript");
+    const scene=p.settings.visualizer_scenes.sketch={mode:"supernova",sheet:true};
+    p.setup(notes,0.2);p.render();p.advance();p.render();
+    expect(backdrop).toHaveBeenCalledOnce();
+    expect(eclipse).toHaveBeenCalledTimes(2);
+    expect(eclipse.mock.lastCall![4]).toBeGreaterThan(0);
+    expect(staff.mock.lastCall![7]).toBe(true);
+    scene.mode="symphony";p.render();
+    expect(backdrop.mock.calls.map(c=>c[0])).toEqual(["supernova","symphony"]);
+    expect(eclipse).toHaveBeenCalledTimes(2);
+    expect(manuscript).toHaveBeenCalledOnce();
+    expect(staff.mock.lastCall![7]).toBe(false);
+    expect(p.note.mock.lastCall![1]).toBe("sketch");
+    expect(p.key.mock.lastCall![1]).toBe("sketch");
+  }finally{p.close();}
+});
+
+it("exports rising Lumen over Sketchbook and falls back to Lumen for unknown backgrounds",()=>{
+  const p=player();try{
+    p.setup(notes,0.25);p.render();p.artwork.paper.mockClear();
+    const sky=vi.spyOn(p.artwork,"lumenSky"),key=vi.spyOn(p.artwork,"lumenKey");
+    const scene=p.settings.visualizer_scenes.lumen={mode:"sketch",direction:"rising"};
+    const frame={style:"lumen",settings:p.settings,time:0.25};
+    p.render(frame);
+    expect(p.artwork.paper).toHaveBeenCalledOnce();
+    expect(sky).not.toHaveBeenCalled();
+    expect(key).toHaveBeenCalledTimes(88);
+    expect(p.note.mock.lastCall![1]).toBe("lumen");
+    expect(p.note.mock.lastCall![10].rising).toBe(true);
+    expect(p.note.mock.lastCall![11]).toBe(true);
+    scene.mode="constructor";p.render(frame);
+    expect(sky).toHaveBeenCalledOnce();
+    expect(p.note.mock.lastCall![11]).toBeFalsy();
+    expect(p.artwork.paper).toHaveBeenCalledOnce();
+  }finally{p.close();}
+});
+
 it("raises the Resonance ribbons over the struck key even with particles disabled",()=>{
   const p=player();try{
     const ribbon=(velocity:number)=>{
@@ -314,20 +355,185 @@ it("lets audible chords swell the corona, excludes muted bass, and respects a cu
   }finally{p.close();}
 });
 
-it('renders every piano style including symphony and supernova with particles enabled without throwing and draws keyboard keys',()=>{
-  for(const style of ['classic','sketch','watercolor','symphony','resonance','supernova']){
+it("grows Lumen bars from the strike, then detaches them at key-up while pedal light fades",()=>{
+  const p=player();try{
+    p.settings.visualizer_scenes.lumen={direction:"rising"};
+    const key=vi.spyOn(p.artwork,"lumenKey"),lights=vi.spyOn(p.artwork,"lumenLights");
+    const strike=vi.spyOn(p.artwork,"strike"),manuscript=vi.spyOn(p.artwork,"manuscript");
+    const phrase=notes.map(n=>({...n,start:1,end:1.5}));
+    const sample=(time:number)=>{
+      p.note.mockClear();key.mockClear();
+      p.render({style:"lumen",settings:p.settings,time});
+      return key.mock.calls.find(c=>c[9]===48)!;
+    };
+    p.setup(phrase,1.25,true);
+    p.dom.window.dispatchEvent(new p.dom.window.CustomEvent("piano-style-change",{detail:"lumen"}));
+    const paused=lights.mock.lastCall![4];
+    p.advance();p.render();
+    expect(lights.mock.lastCall![4]).toEqual(paused);
+    sample(0.99);expect(p.note).not.toHaveBeenCalled();
+    sample(1);expect(p.note.mock.calls[0][5]).toBe(3);
+    const held=sample(1.25);
+    expect(lights.mock.lastCall![4]).toEqual(paused);
+    expect(held.slice(2,6)).toEqual([414,20,86,false]);
+    expect(held[6]).toBeGreaterThan(0.95);
+    expect(held[7]).toMatchObject({down:true,alpha:1,velocity:0.8,release:0});
+    const black=key.mock.calls.find(c=>c[9]===61)!;
+    expect(black[4]).toBeCloseTo(86*0.67);
+    expect(black[5]).toBe(true);
+    const bar=p.note.mock.calls[1];
+    expect(bar[2]+bar[4]/2).toBeCloseTo(black[1]+black[3]/2);
+    expect(bar[3]+bar[5]).toBe(414);
+    expect(bar[5]).toBe(50);
+    expect(bar[10]).toEqual({time:1.25,playheadY:414,rising:true,midi:61});
+    const lifted=sample(1.75);
+    expect(lifted[6]).toBe(0);
+    expect(lifted[7]).toMatchObject({down:false,release:0.25});
+    expect(lifted[7].alpha).toBeCloseTo(Math.exp(-0.5));
+    expect(p.note.mock.calls[0][3]).toBe(264);
+    expect(p.note.mock.calls[0][5]).toBe(100);
+    sample(3.6);expect(p.note).not.toHaveBeenCalled();
+    expect(strike).not.toHaveBeenCalled();expect(manuscript).not.toHaveBeenCalled();
+    expect(p.ctx.createPattern).toHaveBeenCalledTimes(1);
+    p.settings.hand_left_color="#1256ab";
+    expect(sample(1.25)[7].col).toEqual([18,86,171]);
+    expect(p.note.mock.calls[0][6]).toEqual([18,86,171]);
+    p.settings.hand_color_mode="tracks";
+    expect(sample(1.25)[7].col).toEqual(p.artwork.styles.classic.colors[0]);
+    expect(p.note.mock.calls[0][6]).toEqual(p.artwork.styles.classic.colors[0]);
+  }finally{p.close();}
+});
+
+it("shows upcoming Lumen bars falling by default without lighting stopped or muted keys",()=>{
+  const p=player();try{
+    const key=vi.spyOn(p.artwork,"lumenKey"),lights=vi.spyOn(p.artwork,"lumenLights");
+    p.setup([...notes,{...notes[0],id:"future",midi:55,start:1,end:1.5}],0);p.stop();p.note.mockClear();
+    p.dom.window.dispatchEvent(new p.dom.window.CustomEvent("piano-style-change",{detail:"lumen"}));
+    expect(p.note).toHaveBeenCalledTimes(3);
+    expect(p.note.mock.calls.every(c=>!c[8])).toBe(true);
+    expect(p.note.mock.lastCall![10]).toMatchObject({midi:55,rising:false});
+    expect(p.note.mock.lastCall![3]).toBe(114);
+    expect(key.mock.calls.every(c=>c[6]===0&&c[7]===null)).toBe(true);
+    expect(lights.mock.lastCall![4].keys).toEqual({});
+    p.render({style:"lumen",settings:p.settings,time:0.5});
+    expect(p.note.mock.lastCall![3]).toBe(214);
+    p.render({style:"lumen",settings:p.settings,time:0});
+    expect(lights.mock.lastCall![4].strikes).toHaveLength(2);
+    expect(lights.mock.lastCall![5]).toBe(false);
+    p.setup(notes,0.25,true);key.mockClear();p.settings.visualizer_particles=true;
+    p.document.getElementById("pv-toggle-left")!.click();
+    expect(key.mock.calls.find(c=>c[9]===48)![7]).toBeNull();
+    expect(Object.keys(lights.mock.lastCall![4].keys)).toEqual(["61"]);
+    expect(lights.mock.lastCall!.slice(5,7)).toEqual([true,false]);
+    p.reduced.matches=true;key.mockClear();p.render();
+    const still=key.mock.calls.find(c=>c[9]===61)!;
+    expect(still[6]).toBe(0);expect(still[8]).toBe(0);
+    expect(still[7].down).toBe(true);
+    expect(lights.mock.lastCall![4].strikes).toHaveLength(0);
+    expect(lights.mock.lastCall![6]).toBe(true);
+    expect(p.note.mock.lastCall![10].time).toBe(0);
+  }finally{p.close();}
+});
+
+it("eases Lumen keys down in 42 ms and back from the attained depth in 90 ms even with sustain",()=>{
+  const p=player();try{
+    const key=vi.spyOn(p.artwork,"lumenKey");
+    p.setup([{...notes[0],end:0.5},{...notes[1],end:0.021}],0);p.render();
+    const depth=(time:number,midi:number)=>{
+      key.mockClear();p.render({style:"lumen",settings:p.settings,time});
+      return key.mock.calls.find(c=>c[9]===midi)![6];
+    };
+    expect(depth(0,48)).toBe(0);
+    expect(depth(0.021,48)).toBeCloseTo(0.5);
+    expect(depth(0.042,48)).toBe(1);
+    expect(depth(0.545,48)).toBeCloseTo(0.5);
+    expect(depth(0.591,48)).toBe(0);
+    expect(depth(0.021,61)).toBeCloseTo(0.5);
+    expect(depth(0.066,61)).toBeCloseTo(0.25);
+    expect(depth(0.112,61)).toBe(0);
+    expect(key.mock.calls.find(c=>c[9]===61)![7].alpha).toBeGreaterThan(0);
+  }finally{p.close();}
+});
+
+it("runs Lumen's sky only on the theme backdrop and freezes it with reduced motion",()=>{
+  const p=player();try{
+    const sky=vi.spyOn(p.artwork,"lumenSky"),lights=vi.spyOn(p.artwork,"lumenLights");
+    p.setup(notes,0.25,true);
+    p.dom.window.dispatchEvent(new p.dom.window.CustomEvent("piano-style-change",{detail:"lumen"}));
+    expect(sky.mock.lastCall!.slice(1)).toEqual([1040,414,0.25,lights.mock.lastCall![4],false]);
+    p.settings.visualizer_particles=true;p.render();
+    expect(sky.mock.lastCall![5]).toBe(true);
+    p.reduced.matches=true;p.render();
+    expect(sky.mock.lastCall![3]).toBe(0);
+    expect(sky.mock.lastCall![5]).toBe(false);
+    p.settings.visualizer_scenes.lumen={mode:"solid"};
+    sky.mockClear();lights.mockClear();p.render();
+    expect(sky).not.toHaveBeenCalled();
+    expect(lights).toHaveBeenCalledOnce();
+  }finally{p.close();}
+});
+
+it("uses the theme for scroll direction independently of Lumen key and note overrides",()=>{
+  const p=player();try{
+    const key=vi.spyOn(p.artwork,"lumenKey"),lights=vi.spyOn(p.artwork,"lumenLights");
+    p.settings.visualizer_scenes={classic:{keyboard:"lumen",notes:"lumen",direction:"rising"},lumen:{keyboard:"ivory",notes:"classic",direction:"rising"}};
+    p.settings.visualizer_speed=300;
+    p.setup([{...notes[0],start:1,end:1.5}],0.5);p.render();p.note.mockClear();
+    p.render({style:"classic",settings:p.settings,time:0.5});
+    expect(p.note.mock.lastCall![10]).toMatchObject({rising:false,playheadY:414});
+    expect(p.note.mock.lastCall![3]).toBe(114);
+    expect(key).toHaveBeenCalledTimes(88);
+    expect(lights).not.toHaveBeenCalled();
+    key.mockClear();p.render({style:"lumen",settings:p.settings,time:1.25});
+    expect(key).not.toHaveBeenCalled();
+    expect(p.note.mock.lastCall![1]).toBe("classic");
+    expect(p.note.mock.lastCall![3]).toBe(335);
+    expect(p.note.mock.lastCall![5]).toBe(75);
+    expect(lights.mock.lastCall![2]).toBe(410);
+  }finally{p.close();}
+});
+
+it("lets the hand editor pick a detached Lumen bar only inside its visible area",()=>{
+  const p=player();try{
+    p.settings.visualizer_scenes.lumen={direction:"rising"};
+    p.setup([...notes,{...notes[0],id:"future",start:5,end:6}],2.75,true);
+    p.dom.window.dispatchEvent(new p.dom.window.CustomEvent("piano-style-change",{detail:"lumen"}));
+    p.document.getElementById("pv-edit-hands")!.click();
+    const selector=p.document.getElementById("pv-note-select") as HTMLSelectElement;
+    expect(Array.from(selector.options,o=>o.value)).toEqual(["l","r","future"]);
+    const canvas=p.document.getElementById("pv-canvas")!;
+    canvas.getBoundingClientRect=()=>({left:0,top:0,width:1040,height:500} as DOMRect);
+    const black=p.layout()[61];
+    const click=(clientY:number)=>canvas.dispatchEvent(new p.dom.window.MouseEvent("click",{clientX:black.x+black.width/2,clientY}));
+    click(300);expect(selector.value).toBe("l");
+    click(100);expect(selector.value).toBe("r");
+    p.settings.visualizer_scenes.lumen.direction="falling";
+    p.dom.window.dispatchEvent(new p.dom.window.CustomEvent("piano-style-change",{detail:"lumen"}));
+    expect(Array.from(selector.options,o=>o.value)).toEqual(["future"]);
+    p.settings.visualizer_scenes.lumen.direction="rising";
+    p.dom.window.dispatchEvent(new p.dom.window.CustomEvent("piano-style-change",{detail:"lumen"}));
+    expect(Array.from(selector.options,o=>o.value)).toEqual(["l","r","future"]);
+    const seek=p.document.getElementById("pv-seek") as HTMLInputElement;
+    seek.value="4.5";seek.dispatchEvent(new p.dom.window.Event("input"));seek.dispatchEvent(new p.dom.window.Event("change"));
+    expect(selector.value).toBe("future");
+  }finally{p.close();}
+});
+
+it('renders every piano style with particles enabled and draws keyboard keys',()=>{
+  for(const style of ['classic','sketch','symphony','resonance','supernova','lumen']){
     const p=player();
     try{
+      const key=style==="lumen"?vi.spyOn(p.artwork,"lumenKey"):p.key;
       p.settings.visualizer_style=style;
       p.settings.visualizer_particles=true;
       p.setup(notes,0.5);
       p.render();
-      p.key.mockClear();
+      key.mockClear();
       p.render({time:0.5,settings:p.settings,style});
       p.advance();
       p.render({time:0.65,settings:p.settings,style});
       if (style==="supernova") expect(p.ctx.createImageData).toHaveBeenCalledOnce();
-      expect(p.key, `style=${style} fillRect=${p.ctx.fillRect.mock.calls.length}`).toHaveBeenCalled();
+      expect(key, `style=${style} fillRect=${p.ctx.fillRect.mock.calls.length}`).toHaveBeenCalled();
     }finally{p.close();}
   }
 });

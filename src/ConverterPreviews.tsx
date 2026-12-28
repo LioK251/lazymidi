@@ -1,20 +1,24 @@
-import {useEffect,useRef,useState} from "react";
+import {useEffect,useMemo,useRef,useState} from "react";
 import {convertFileSrc} from "@tauri-apps/api/core";
+import type {Values} from "./converter-api";
 import "../public/converter/piano-styles.js";
 
-function PianoPreview({style}:{style:string}) {
+function PianoPreview({style,settings}:{style:string;settings?:Values}) {
   const canvas=useRef<HTMLCanvasElement>(null);
   useEffect(()=>{
-    if(canvas.current&&typeof CanvasRenderingContext2D!=="undefined")window.PianoStyles.preview(canvas.current,style);
-  },[style]);
+    if(canvas.current&&typeof CanvasRenderingContext2D!=="undefined")window.PianoStyles.preview(canvas.current,style,settings);
+  },[style,settings]);
   return <canvas ref={canvas} width={640} height={280} aria-hidden="true"/>;
 }
 
-export function StylePreviews({value,onChange}:{value:string;onChange:(style:string)=>void}) {
+export function StylePreviews({value,settings,onChange}:{value:string;settings:Values;onChange:(style:string)=>void}) {
+  const {hand_color_mode,hand_left_color,hand_right_color}=settings;
+  const direction=(settings.visualizer_scenes as Record<string,Values>)?.lumen?.direction==="rising"?"rising":"falling";
+  const lumen=useMemo(()=>({hand_color_mode,hand_left_color,hand_right_color,direction}),[hand_color_mode,hand_left_color,hand_right_color,direction]);
   return <div className="style-previews" role="group" aria-label="Piano style previews">
     {Object.entries(window.PianoStyles.styles).map(([id,style])=><button key={id}
       aria-label={`${style.name} style preview`} aria-pressed={value===id} onClick={()=>onChange(id)}>
-      <PianoPreview style={id}/><span>{style.name}</span><small>{style.description}</small>
+      <PianoPreview style={id} settings={id==="lumen"?lumen:undefined}/><span>{style.name}</span><small>{style.description}</small>
     </button>)}
   </div>;
 }

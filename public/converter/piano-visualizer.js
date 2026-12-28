@@ -38,6 +38,7 @@
   let handMap = null, sourceNotes = {}, savingHands = false;
   let selectedNoteId = null;
   let noteHitboxes = [];
+  let noteHistory = 0.1;
   let editingHands = false;
   const handEnabled = { left: true, right: true };
   let playbackToken = 0;
@@ -159,11 +160,11 @@
   function refreshNoteChoices() {
     const selector = tool('note-select');
     selector.replaceChildren();
-    const time = currentPlayTime();
+    const earliestEnd = currentPlayTime() - noteHistory;
     const nearby = [];
-    for (let i = lowerBoundByStart(time - maxNoteDuration - 0.1); i < allNotes.length && nearby.length < 150; i++) {
+    for (let i = lowerBoundByStart(earliestEnd - maxNoteDuration); i < allNotes.length && nearby.length < 150; i++) {
       const n = allNotes[i];
-      if (sourceNotes[n.id] && n.end >= time - 0.1) nearby.push(n);
+      if (sourceNotes[n.id] && n.end >= earliestEnd) nearby.push(n);
     }
     nearby.forEach(note => selector.add(new Option(`${note.start.toFixed(2)}s · MIDI ${note.midi} · ${handFor(note)}`, note.id)));
     if (nearby.length) selectNote(nearby.some(n => n.id === selectedNoteId) ? selectedNoteId : nearby[0].id);
@@ -249,7 +250,11 @@
     visualStyle = artwork.normalize(value);
     content.style.setProperty('--pv-accent', artwork.styles[visualStyle].accent);
     particles.length = 0;
-    if (!modal.classList.contains('hidden')) renderFrame();
+    if (!modal.classList.contains('hidden')) {
+      const previousHistory = noteHistory;
+      renderFrame();
+      if (editingHands && previousHistory !== noteHistory) refreshNoteChoices();
+    }
   }
   window.addEventListener('piano-style-change', event => { setVisualStyle(event.detail); updateHandToggles(); });
 
@@ -1171,7 +1176,7 @@
     const settings = loadSheetsSettingsSync();
     const style = visualStyle;
     const scene = settings.visualizer_scenes?.[style] || {};
-    const mode = scene.mode || settings.visualizer_background;
+    const mode = artwork.normalizeBackground(scene.mode || settings.visualizer_background);
     if (!window.loadVideoExporter || mode === 'video' || (mode === 'image' && /\.gif$/i.test(scene.media_url || '')) ||
         (currentSfUrl === BUILTIN_PIANO && !window.OfflineAudioContext)) return;
     const exporter = await window.loadVideoExporter();
@@ -1424,8 +1429,13 @@
     return lo;
   }
 
+  function keyTravel(seconds, duration) {
+    const p = clamp01(seconds / duration);
+    return p * p * (3 - 2 * p);
+  }
+
   // Sample the song clock directly so seeking, pausing and video frames reproduce the same light.
-  function expressionAt(t, colorFor, still, resonance) {
+  function expressionAt(t, colorFor, still, resonance, lumenKeys) {
     const keys = {}, strikes = [];
     let energy = 0, bass = 0, wave = null;
     let chordStart = -Infinity, chordPower = 0, chordX = 0;
@@ -1467,8 +1477,11 @@
       const prev = keys[note.midi];
       const down = t < note.end;
       if (prev && (prev.down && !down || prev.down === down && prev.velocity * prev.alpha > note.velocity * alpha)) continue;
-      const depth = still ? 0 : (1 - Math.exp(-age * 65)) * Math.max(0, 1 - release * 12) ** 2;
-      keys[note.midi] = {col, velocity: note.velocity, alpha, depth, down, age: still ? Infinity : age};
+      // A short tap starts its return from the depth reached at physical key-up.
+      const depth = still ? 0 : lumenKeys
+        ? keyTravel(Math.min(age, note.end - note.start), 0.042) * (1 - keyTravel(release, 0.09))
+        : (1 - Math.exp(-age * 65)) * Math.max(0, 1 - release * 12) ** 2;
+      keys[note.midi] = {col, velocity: note.velocity, alpha, depth, down, release, age: still ? Infinity : age};
     }
     return {keys, strikes, energy: 1 - Math.exp(-energy * 0.47), bass: 1 - Math.exp(-bass), wave};
   }
@@ -1536,15 +1549,19 @@
     const PPS          = clamp(Number(viewSettings.visualizer_speed) || 200, 50, 800);
     const theme        = artwork.styles[style];
     const resonance = style === 'resonance';
-    const PIANO_HEIGHT = Math.min(120,Math.max(60,H*0.18));
-    const BK_RATIO     = 0.63;
+    const lumen = style === 'lumen';
+    const scene = viewSettings.visualizer_scenes?.[style] || {};
+    const rising = lumen && scene.direction === 'rising';
+    const keyboardStyle = artwork.effectiveKeyboard(scene.keyboard,style);
+    const keyTheme = keyboardStyle === 'theme' ? style : keyboardStyle;
+    const lumenKeys = keyTheme === 'lumen';
+    const PIANO_HEIGHT = lumenKeys ? Math.min(H * 0.46, 4.3 * W / 52) : Math.min(120,Math.max(60,H*0.18));
+    const BK_RATIO     = lumenKeys ? 0.67 : 0.63;
     const playheadY    = H - PIANO_HEIGHT;
     const noteAreaH    = playheadY;
 
     const t = exportFrame?.time ?? currentPlayTime();
     const animating = !!exportFrame || isPlaying && !isPaused;
-    const scene = viewSettings.visualizer_scenes?.[style] || {};
-    const keyboardStyle = artwork.effectiveKeyboard(scene.keyboard,style);
     const noteStyle = artwork.effectiveNoteStyle(scene.notes,style);
     const showSheet = scene.sheet ?? (style === 'symphony');
     const sheetStyle = artwork.effectiveSheetStyle(scene.sheet_style,style);
@@ -1555,10 +1572,13 @@
     // ── Background (cached vertical gradient) ──
     const blackRatio = keyboardStyle === 'ivory' ? 0.46 : 0.58;
     if (layoutBlackRatio !== blackRatio) computeKeyLayout(W, blackRatio);
-    const sceneMode = ['solid', 'spotlight', 'image', 'video'].includes(scene.mode || viewSettings.visualizer_background) ? (scene.mode || viewSettings.visualizer_background) : 'theme';
+    const sceneMode = artwork.normalizeBackground(scene.mode || viewSettings.visualizer_background);
+    const backgroundStyle = sceneMode === 'theme' ? style : sceneMode;
+    const background = artwork.styles[backgroundStyle];
+    const palette = background || theme;
     const requestedColor = scene.color || viewSettings.visualizer_background_color;
     const sceneColor = /^#[0-9a-f]{6}$/i.test(requestedColor) ? requestedColor : '#172033';
-    const gradKey = W + 'x' + H + style + sceneMode + sceneColor;
+    const gradKey = W + 'x' + H + ':' + playheadY + style + sceneMode + sceneColor;
     if (!bgGradient || bgGradientKey !== gradKey) {
       if (sceneMode === 'solid') bgGradient = sceneColor;
       else if (sceneMode === 'spotlight') {
@@ -1567,11 +1587,11 @@
         bgGradient.addColorStop(1, theme.background[2]);
       } else {
         bgGradient = ctx.createLinearGradient(0, 0, 0, H);
-        bgGradient.addColorStop(0, theme.background[0]);
-        bgGradient.addColorStop(0.55, theme.background[1]);
-        bgGradient.addColorStop(1, theme.background[2]);
+        bgGradient.addColorStop(0, palette.background[0]);
+        bgGradient.addColorStop(0.55, palette.background[1]);
+        bgGradient.addColorStop(1, palette.background[2]);
       }
-      backdrop = theme.reactive && sceneMode === 'theme' && playheadY > 0 ? artwork.backdrop(style, W, playheadY, bgGradient) : null;
+      backdrop = background?.reactive && playheadY > 0 ? artwork.backdrop(backgroundStyle, W, playheadY, bgGradient) : null;
       bgGradientKey = gradKey;
     }
     if (backdrop) {
@@ -1598,10 +1618,16 @@
       (viewSettings['hand_' + hand + '_color'] || (hand === 'left' ? '#38bdf8' : '#f472b6')).slice(1).match(/../g).map(v => parseInt(v, 16))]));
     const colorFor = (note, hand) => colorByHands && hand ? handColors[hand] : theme.colors[note.track % theme.colors.length];
     const still = reduceMotion.matches;
-    const expression = theme.reactive ? expressionAt(t, colorFor, still, resonance) : null;
+    // The stopped Lumen frame precedes the first attack, even if it starts at zero.
+    const noteTime = (lumen || lumenKeys) && !exportFrame && (!isPlaying || playbackStarting) && t === 0 ? -1 : t;
+    // Sample the MIDI once, even when only the background responds to the music.
+    const reaction = theme.reactive || lumenKeys || backdrop
+      ? expressionAt(noteTime, colorFor, still, backdrop ? backgroundStyle === 'resonance' : resonance, lumenKeys) : null;
+    const keyExpression = theme.reactive || lumenKeys ? reaction : null;
+    const expression = theme.reactive ? reaction : null;
     const solar = style === 'supernova';
     if (showSheet && playheadY > 0) {
-      const base = sceneMode === 'solid' || sceneMode === 'spotlight' ? sceneColor : theme.background[1];
+      const base = sceneMode === 'solid' || sceneMode === 'spotlight' ? sceneColor : palette.background[1];
       const [r, g, b] = base.slice(1).match(/../g).map(v => parseInt(v, 16));
       const dark = hasMedia || (r * 0.299 + g * 0.587 + b * 0.114 < 140);
       if (!sheetLayout && allNotes.length && !still) sheetLayout = artwork.arrangeStaff(allNotes, handFor, midi?.header);
@@ -1614,17 +1640,19 @@
     if (backdrop) {
       ctx.save();
       ctx.beginPath(); ctx.rect(0, 0, W, playheadY); ctx.clip();
-      if (resonance) {
+      if (backgroundStyle === 'resonance') {
         const colors = colorByHands ? [handColors.left, handColors.right] : theme.colors;
-        artwork.atmosphere(ctx, W, playheadY, still ? 0 : t, expression.energy, expression.bass,
-          viewSettings.visualizer_particles !== false, expression.strikes, colors);
-      } else if (solar) {
-        artwork.eclipse(ctx, W, playheadY, still ? 0 : t, expression.energy, expression.bass, expression.wave);
-      } else {
-        artwork.manuscript(ctx, W, playheadY, expression.energy, t, !still && viewSettings.visualizer_particles !== false);
+        artwork.atmosphere(ctx, W, playheadY, still ? 0 : t, reaction.energy, reaction.bass,
+          viewSettings.visualizer_particles !== false, reaction.strikes, colors);
+      } else if (backgroundStyle === 'supernova') {
+        artwork.eclipse(ctx, W, playheadY, still ? 0 : t, reaction.energy, reaction.bass, reaction.wave);
+      } else if (backgroundStyle === 'lumen') {
+        artwork.lumenSky(ctx, W, playheadY, still ? 0 : t, reaction, viewSettings.visualizer_particles !== false && !still);
+      } else if (backgroundStyle === 'symphony') {
+        artwork.manuscript(ctx, W, playheadY, reaction.energy, t, !still && viewSettings.visualizer_particles !== false);
       }
       ctx.restore();
-    } else if (!expression && theme.paper && !hasMedia) artwork.paper(ctx, W, H);
+    } else if (backgroundStyle === 'sketch') artwork.paper(ctx, W, H);
 
     const effect = scene.effect || viewSettings.visualizer_effect;
     const strength = clamp(Number(scene.strength ?? viewSettings.visualizer_effect_strength) || 0, 0, 100) / 100;
@@ -1668,7 +1696,7 @@
     }
 
     // ── Vertical octave grid lines ──
-    ctx.strokeStyle = theme.grid;
+    ctx.strokeStyle = palette.grid;
     ctx.lineWidth = 0.5;
     for (let n = minNote; n <= maxNote; n++) {
       if (n % 12 === 0 && pianoKeyLayout[n]) {
@@ -1679,10 +1707,11 @@
       }
     }
 
-    // ── Falling notes + active keys (single windowed pass) ──
-    // Show the full note area ahead so notes are visible before they play
-    const viewStart = expression ? t : t - (noteAreaH / PPS);
-    const viewEnd   = t + (noteAreaH / PPS) + 0.2; // future notes filling canvas top
+    // Rising notes show the past window, including released notes still above the keys.
+    const span = noteAreaH / PPS;
+    if (!exportFrame) noteHistory = rising ? span : 0.1;
+    const viewStart = expression && !rising ? t : t - span;
+    const viewEnd = rising ? noteTime : t + span + 0.2;
     const activeKeys = {};
     noteHitboxes = [];
     ctx.save();
@@ -1718,7 +1747,7 @@
       const hand = handFor(note);
       const ghosted = hand && !handEnabled[hand];
       const col = colorFor(note, hand);
-      const isActive = t >= note.start && t < note.end;
+      const isActive = noteTime >= note.start && noteTime < note.end;
       if (isActive) {
         const prev = activeKeys[note.midi];
         if (!prev || prev.ghosted&&!ghosted || !!prev.ghosted===!!ghosted&&note.velocity>prev.velocity) {
@@ -1726,17 +1755,18 @@
         }
       }
 
-      const botY = playheadY - (note.start - t) * PPS;
-      const topY = playheadY - (note.end   - t) * PPS;
+      const botY = playheadY - (rising ? Math.max(0, t - note.end) : note.start - t) * PPS;
+      const topY = rising ? Math.min(botY - 3, playheadY - (t - note.start) * PPS) : playheadY - (note.end - t) * PPS;
       const nh   = Math.max(3, botY - topY);
       const nx   = kl.x + 1;
       const nw   = Math.max(2, kl.width - 2);
       let motion = null;
       if (expression && (botY < 0 || topY >= playheadY)) continue;
-      if (noteStyle === 'resonance') motion = {playheadY};
+      if (noteStyle === 'lumen') motion = {time: still ? 0 : t, playheadY, rising, midi: note.midi};
+      else if (noteStyle === 'resonance') motion = {playheadY};
       else if (noteStyle === 'sketch' && !reduceMotion.matches && botY >= 0 && topY <= playheadY) motion = { time: crayonTime, playheadY };
       ctx.save();if(ghosted)ctx.globalAlpha=0.2;
-      artwork.note(ctx, noteStyle, nx, topY, nw, nh, artwork.keyColor(col,kl.isBlack), note.velocity, isActive, i, motion);
+      artwork.note(ctx, noteStyle, nx, topY, nw, nh, artwork.keyColor(col,kl.isBlack), note.velocity, isActive, i, motion, background?.paper);
       ctx.restore();
       if (editingHands && sourceNotes[note.id] && botY >= 0 && topY <= playheadY) {
         noteHitboxes.push({ id: note.id, x: nx, y: Math.max(0, topY), w: nw, h: Math.min(botY, playheadY) - Math.max(0, topY) });
@@ -1749,7 +1779,7 @@
       }
     }
     ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0;
-    if (expression) {
+    if (expression && !lumen) {
       const width = clamp(W / 52, 10, 34);
       for (const n in expression.keys) {
         const kl = pianoKeyLayout[n], key = expression.keys[n];
@@ -1762,7 +1792,7 @@
         artwork.strike(ctx, style, kl.x + kl.width / 2, playheadY, width, col, note.velocity, age, note.midi, seed,
           viewSettings.visualizer_particles !== false && i >= expression.strikes.length - 14);
       }
-    } else {
+    } else if (!expression) {
       const stepDt = animating ? dt : 0.016;
       for (const n in keyDepth) {
         if (!activeKeys[n]) {
@@ -1785,22 +1815,34 @@
       ctx.fillStyle = glow;
       ctx.fillRect(0, playheadY - 26, W, 26);
     }
-    ctx.strokeStyle = resonance ? theme.accent + '80' : theme.accent;
-    ctx.lineWidth = expression ? 1 : 2;
-    ctx.shadowColor = theme.accent; ctx.shadowBlur = theme.paper || solar ? 0 : 10;
-    ctx.beginPath(); ctx.moveTo(0, playheadY); ctx.lineTo(W, playheadY); ctx.stroke();
-    ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0;
+    if (!lumen) {
+      ctx.strokeStyle = resonance ? theme.accent + '80' : theme.accent;
+      ctx.lineWidth = expression ? 1 : 2;
+      ctx.shadowColor = theme.accent; ctx.shadowBlur = theme.paper || solar ? 0 : 10;
+      ctx.beginPath(); ctx.moveTo(0, playheadY); ctx.lineTo(W, playheadY); ctx.stroke();
+      ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0;
+    }
 
     // ── Piano keyboard — white keys ──
     const keyboard = artwork.keyboard(keyboardStyle, theme);
-    const keyTheme = keyboardStyle === 'theme' ? style : keyboardStyle;
     const lightKeys = theme.reactive && keyboardStyle === 'theme';
     const themedKeys = keyTheme === 'symphony' || keyTheme === 'supernova';
     const solarKeys = keyTheme === 'supernova';
-    const depthFor = n => keyboardStyle === 'sketch' ? 0 : expression
-      ? expression.keys[n]?.depth ?? 0
+    const depthFor = n => keyboardStyle === 'sketch' ? 0 : keyExpression
+      ? keyExpression.keys[n]?.depth ?? 0
       : keyDepth[n] || (activeKeys[n] ? 1 : 0);
-    const lightFor = n => expression?.keys[n] || activeKeys[n];
+    const lightFor = n => keyExpression?.keys[n] || activeKeys[n];
+    function drawLumenKey(n, kl, height) {
+      artwork.lumenKey(ctx, kl.x, playheadY, kl.width, height, kl.isBlack, depthFor(n),
+        keyExpression.keys[n] ?? null, still ? 0 : t, n);
+    }
+    function drawKeyLabel(n, kl) {
+      if (n % 12 !== 0 || viewSettings.visualizer_labels === false) return;
+      const octave = Math.floor(n / 12) - 1;
+      ctx.font = '9px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+      ctx.fillStyle = activeKeys[n] && !lumenKeys ? keyboard.activeLabel : keyboard.label;
+      ctx.fillText('C' + octave, kl.x + kl.width / 2, playheadY + PIANO_HEIGHT - (lumenKeys ? PIANO_HEIGHT*0.09+2 : themedKeys ? 6 : 3));
+    }
     const whiteGrad = ctx.createLinearGradient(0, playheadY, 0, playheadY + PIANO_HEIGHT);
     whiteGrad.addColorStop(0, keyboard.white[0]);
     if (themedKeys) whiteGrad.addColorStop(0.46, solarKeys ? '#283446' : '#faf4e7');
@@ -1809,6 +1851,11 @@
     for (let n = minNote; n <= maxNote; n++) {
       const kl = pianoKeyLayout[n];
       if (!kl || kl.isBlack) continue;
+      if (lumenKeys) {
+        drawLumenKey(n, kl, PIANO_HEIGHT);
+        drawKeyLabel(n, kl);
+        continue;
+      }
       const depth = depthFor(n);
       const pressY = depth * 4;
       ctx.fillStyle = whiteGrad;
@@ -1836,22 +1883,19 @@
         ctx.fillRect(kl.x + 1, playheadY + pressY + 1, kl.width - 2, PIANO_HEIGHT - pressY - 2);
       }
       artwork.keyboardDetail(ctx, themedKeys ? keyTheme : keyboardStyle, kl.x, playheadY + pressY, kl.width, PIANO_HEIGHT - pressY, false, keyboardStyle==='sketch'&&!reduceMotion.matches?{time:crayonTime,held:!!activeKeys[n]}:null,n);
-      if (n % 12 === 0 && viewSettings.visualizer_labels !== false) {
-        const octave = Math.floor(n / 12) - 1;
-        ctx.font = '9px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
-        ctx.fillStyle = activeKeys[n] ? keyboard.activeLabel : keyboard.label;
-        ctx.fillText('C' + octave, kl.x + kl.width / 2, playheadY + PIANO_HEIGHT - (themedKeys ? 6 : 3));
-      }
+      drawKeyLabel(n, kl);
     }
 
     // ── Red felt strip + shadow under the keybed (classic piano look) ──
-    ctx.fillStyle = themedKeys ? solarKeys ? '#070d16' : '#70432c' : keyboard.felt;
-    ctx.fillRect(0, playheadY, W, 3);
-    const bedShadow = ctx.createLinearGradient(0, playheadY + 3, 0, playheadY + 12);
-    bedShadow.addColorStop(0, 'rgba(0,0,0,0.35)');
-    bedShadow.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = bedShadow;
-    ctx.fillRect(0, playheadY + 3, W, 9);
+    if (!lumen && !lumenKeys) {
+      ctx.fillStyle = themedKeys ? solarKeys ? '#070d16' : '#70432c' : keyboard.felt;
+      ctx.fillRect(0, playheadY, W, 3);
+      const bedShadow = ctx.createLinearGradient(0, playheadY + 3, 0, playheadY + 12);
+      bedShadow.addColorStop(0, 'rgba(0,0,0,0.35)');
+      bedShadow.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = bedShadow;
+      ctx.fillRect(0, playheadY + 3, W, 9);
+    }
 
     // ── Piano keyboard — black keys ──
     const bkh = PIANO_HEIGHT * BK_RATIO;
@@ -1862,6 +1906,10 @@
     for (let n = minNote; n <= maxNote; n++) {
       const kl = pianoKeyLayout[n];
       if (!kl || !kl.isBlack) continue;
+      if (lumenKeys) {
+        drawLumenKey(n, kl, bkh);
+        continue;
+      }
       const bkDepth = depthFor(n);
       const bkPressY = bkDepth * 3 + (themedKeys ? 2 : 0);
       if (keyboardStyle !== 'sketch') {
@@ -1900,10 +1948,11 @@
         ctx.fillRect(kl.x, playheadY, kl.width, 1.5);
       }
     }
-    if (themedKeys) {
+    if (!lumen && themedKeys) {
       ctx.fillStyle = solar ? '#76879b' : '#dfb66e';
       ctx.fillRect(0, playheadY, W, 1);
     }
+    if (lumen) artwork.lumenLights(ctx, W, playheadY, t, expression, viewSettings.visualizer_particles !== false, still, pianoKeyLayout);
     if (!exportFrame) updatePlaybackControls(t);
   }
 

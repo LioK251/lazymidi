@@ -330,10 +330,23 @@ Export split-hand MIDI** to save a copy with separate hand tracks. The
 Library **Export** button still exports the original MIDI. The app hides
 `_lazymidi` in song titles and keeps it in filenames.
 
-Save appearance retains visual settings. Reset background preserves imported
-files. Video export uses offline rendering when the system supports it. Video
-backgrounds, animated GIFs and larger exports use real-time rendering. Keep the
-window visible during either mode.
+Open **Appearance** to pick a theme, key style and note style. **Lumen** uses
+your hand or track colors. Its **Note direction** defaults to **Falling**.
+With **Rising**, notes grow from the keys and drift away on release.
+
+In **Background & Sheet Music → Background type**, choose **Classic**,
+**Sketchbook**, **Symphony**, **Resonance**, **Supernova** or **Lumen**.
+The background is saved separately for each theme. Switching it keeps your
+keys, notes, direction and sheet settings. **Match theme** restores the
+theme's own background. **Reset background** also clears the current theme's
+ambient effect and media selection. Imported files stay on disk.
+
+![Lumen's glass notes and pearl keys over the Supernova eclipse during MIDI playback](screenshots/lumen-supernova.webp)
+
+Use **Save appearance** to save immediately. Video export uses the same
+background and note direction as playback. It renders offline when the system
+supports it. Video backgrounds, animated GIFs and larger exports use real-time
+rendering. Keep the window visible during either mode.
 
 Load `extension/` as an unpacked Chromium extension and keep Converter enabled.
 It connects automatically. Page buttons appear only when the local service is

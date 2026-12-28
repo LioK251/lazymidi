@@ -1,5 +1,26 @@
 # Verification and release qualification
 
+## 0.3.0 visualizer on Windows
+
+Headless Chromium rendered all 36 theme and background combinations with
+synthetic MIDI. We checked pale hand colors against Sketchbook and Symphony
+paper and tested switching between light and dark backgrounds with the score
+enabled. A Lumen preview over Supernova played and exported a two-second
+WebM. The bundled FFmpeg tools decoded both streams and counted 120 video
+frames at 60 fps.
+
+All 274 frontend tests passed. The Rust workspace passed 138 tests with 10
+ignored. The core suite without default features passed 80 tests with 3
+ignored. Formatting, strict Clippy, TypeScript and the production web build
+passed.
+
+The extracted Windows x64 portable build passed startup, floating window,
+Converter, Piano and Visualizer reopen checks on an isolated desktop with
+temporary data. The installer passed its NSIS checksum check. The 20 portable
+files and 16 extension files matched the build and source files byte for byte.
+This run did not exercise an interactive installation, physical inputs, macOS
+or Linux.
+
 ## 0.2.9 piano sheets and local edits on Windows
 
 The Windows x64 build passed the native smoke test on an isolated desktop
