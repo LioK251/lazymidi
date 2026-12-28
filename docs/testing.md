@@ -9,7 +9,7 @@ enabled. A Lumen preview over Supernova played and exported a two-second
 WebM. The bundled FFmpeg tools decoded both streams and counted 120 video
 frames at 60 fps.
 
-All 274 frontend tests passed. The Rust workspace passed 138 tests with 10
+All 279 frontend tests passed. The Rust workspace passed 138 tests with 10
 ignored. The core suite without default features passed 80 tests with 3
 ignored. Formatting, strict Clippy, TypeScript and the production web build
 passed.

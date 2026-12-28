@@ -519,21 +519,19 @@ it("lets the hand editor pick a detached Lumen bar only inside its visible area"
   }finally{p.close();}
 });
 
-it('renders every piano style with particles enabled and draws keyboard keys',()=>{
-  for(const style of ['classic','sketch','symphony','resonance','supernova','lumen']){
-    const p=player();
-    try{
-      const key=style==="lumen"?vi.spyOn(p.artwork,"lumenKey"):p.key;
-      p.settings.visualizer_style=style;
-      p.settings.visualizer_particles=true;
-      p.setup(notes,0.5);
-      p.render();
-      key.mockClear();
-      p.render({time:0.5,settings:p.settings,style});
-      p.advance();
-      p.render({time:0.65,settings:p.settings,style});
-      if (style==="supernova") expect(p.ctx.createImageData).toHaveBeenCalledOnce();
-      expect(key, `style=${style} fillRect=${p.ctx.fillRect.mock.calls.length}`).toHaveBeenCalled();
-    }finally{p.close();}
-  }
+it.each(['classic','sketch','symphony','resonance','supernova','lumen'])('renders %s keys with particles enabled',style=>{
+  const p=player();
+  try{
+    const key=style==="lumen"?vi.spyOn(p.artwork,"lumenKey"):p.key;
+    p.settings.visualizer_style=style;
+    p.settings.visualizer_particles=true;
+    p.setup(notes,0.5);
+    p.render();
+    key.mockClear();
+    p.render({time:0.5,settings:p.settings,style});
+    p.advance();
+    p.render({time:0.65,settings:p.settings,style});
+    if (style==="supernova") expect(p.ctx.createImageData).toHaveBeenCalledOnce();
+    expect(key).toHaveBeenCalled();
+  }finally{p.close();}
 });
