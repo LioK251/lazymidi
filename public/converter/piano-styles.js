@@ -44,7 +44,7 @@
       grid: 'transparent', border: '#353846', label: '#515562', reactive: true,
     },
   };
-  const normalize = value => Object.prototype.hasOwnProperty.call(styles, value) ? value : 'resonance';
+  const normalize = value => Object.prototype.hasOwnProperty.call(styles, value) ? value : value ? 'resonance' : 'lumen';
   const normalizeBackground = value => typeof value === 'string' &&
     (Object.prototype.hasOwnProperty.call(styles, value) || ['solid', 'spotlight', 'image', 'video'].includes(value)) ? value : 'theme';
   const keyboardStyles = {
@@ -111,7 +111,7 @@
   function sketchHatch(ctx,x,y,width,height,phase,moving){
     ctx.beginPath();
     const spacing=Math.max(7,(width+height*2)/120);
-    for(let offset=-height;offset<width+height;offset+=spacing){
+    for(let offset=-height;offset<width+1.4;offset+=spacing){
       const drift=Math.sin(offset*0.19+phase)*(moving?1.4:0.5);
       ctx.moveTo(x+offset+drift,y+height);ctx.lineTo(x+offset+height+drift,y);
     }
@@ -218,7 +218,7 @@
     ctx.fillRect(0, 0, width, height);
   }
 
-  function glow(ctx, x, y, rx, ry, color, opacity) {
+  function glow(ctx, x, y, rx, ry, color, opacity, startY = -1, height = 2) {
     if (opacity <= 0 || rx <= 0 || ry <= 0) return;
     ctx.save();
     ctx.translate(x, y);
@@ -228,14 +228,16 @@
     g.addColorStop(0.34, rgba(color, opacity * 0.48));
     g.addColorStop(1, rgba(color, 0));
     ctx.fillStyle = g;
-    ctx.fillRect(-1, -1, 2, 2);
+    ctx.fillRect(-1, startY, 2, height);
     ctx.restore();
   }
 
   // Tile warped cell boundaries so the light can flow through a key and its note without a seam.
+  let causticTile;
   function caustics() {
+    if (causticTile) return causticTile;
     const tile = document.createElement('canvas');
-    const size = tile.width = tile.height = 256;
+    const size = tile.width = tile.height = 512;
     const brush = tile.getContext('2d');
     const pixels = brush.createImageData(size, size);
     const tau = 2 * Math.PI;
@@ -258,24 +260,24 @@
       const gap = Math.sqrt(second) - Math.sqrt(first);
       pixels.data[i*4] = pixels.data[i*4+1] = pixels.data[i*4+2] = 255;
       const intensity = 0.74 + 0.26 * Math.sin(tau * (u + 3*v));
-      pixels.data[i*4+3] = 255 * intensity * (0.7 * Math.exp(-480 * gap * gap) + 0.49 * Math.exp(-8 * gap));
+      pixels.data[i*4+3] = 255 * intensity * (0.53 * Math.exp(-340 * gap * gap) + 0.42 * Math.exp(-7 * gap));
     }
     brush.putImageData(pixels, 0, 0);
-    return tile;
+    return causticTile = tile;
   }
 
-  function refraction(ctx, x, y, w, h, time, pitch, strength) {
-    const scale = w / 26;
-    const dx = (pitch * 79 + 12 * Math.sin(time * 1.67 + pitch)) % 256;
-    const dy = (pitch * 61 + time * 36) % 256;
+  function refraction(ctx, x, y, w, h, time, pitch, strength, rail = 0) {
+    const scale = w / 52;
+    const dx = (pitch * 79 + 10 * Math.sin(time * 1.17 + pitch)) % 256;
+    const dy = (pitch * 61 + time * 27) % 256;
     ctx.save();
     ctx.globalAlpha *= strength;
     ctx.globalCompositeOperation = 'lighter';
-    ctx.translate(x, 0);
+    ctx.translate(x, rail);
     ctx.scale(scale, scale * 0.55);
-    ctx.translate(-dx, -dy);
+    ctx.translate(-2*dx, -2*dy);
     ctx.fillStyle = texture(ctx, 'caustics');
-    ctx.fillRect(dx, dy + y / (scale * 0.55), 26, h / (scale * 0.55));
+    ctx.fillRect(2*dx, 2*dy + (y-rail) / (scale * 0.55), 52, h / (scale * 0.55));
     ctx.restore();
   }
 
@@ -312,23 +314,18 @@
     const length = bottom - top;
     if (length <= 0 || top >= playheadY || bottom <= 0) return;
     ctx.save();
-    const tail = rising ? Math.min(4*w, playheadY - bottom) : -Math.min(4*w, top);
-    if (rising ? tail > 0 : tail < 0) {
-      const from = rising ? bottom : top;
-      const fade = ctx.createLinearGradient(0, from, 0, from + tail);
-      fade.addColorStop(0, rgba(col, 0.17 * power));
-      fade.addColorStop(0.48, rgba(col, 0.045 * power));
-      fade.addColorStop(1, rgba(col, 0));
-      ctx.fillStyle = fade;
-      ctx.fillRect(x, from, w, tail);
-      ctx.fillRect(x, from, 0.8, tail);
-      ctx.fillRect(x+w-0.8, from, 0.8, tail);
+    const travel = rising ? playheadY - bottom : top;
+    if (travel > 0) {
+      const extent = Math.min(1, travel/(4*w));
+      // The player stops drawing the note when its trailing edge leaves the roll.
+      const fade = Math.min(1, (playheadY - travel)/w);
+      glow(ctx, x+w/2, rising ? bottom : top, w*0.77, 4*w, col, 0.15 * power * fade, 0, rising ? extent : -extent);
     }
     // On pale paper the glass needs a shadow underneath its luminous rim.
     const bloom = lumenBloom(paper ? [32, 26, 47] : col);
     ctx.save();
     ctx.globalCompositeOperation = paper ? 'source-over' : 'lighter';
-    ctx.globalAlpha *= power * Math.min(1, 0.43 + length/w) * (paper ? 0.6 : 1);
+    ctx.globalAlpha *= power * Math.min(1, 0.43 + length/w) * (paper ? 0.6 : 0.91);
     const cap = Math.min(length/2, w*0.5);
     const sourceCap = 40 + 40*cap/w;
     ctx.drawImage(bloom, 0,0,120,sourceCap, x-w,top-w,3*w,w+cap);
@@ -355,12 +352,12 @@
     ctx.clip();
     const sheen = ctx.createLinearGradient(x, top, x+w*0.44, top+Math.min(length,w*1.7));
     sheen.addColorStop(0, 'rgba(255,255,255,0.57)');
-    sheen.addColorStop(0.26, 'rgba(255,255,255,0.08)');
-    sheen.addColorStop(0.29, 'rgba(255,255,255,0.19)');
+    sheen.addColorStop(0.22, 'rgba(255,255,255,0.10)');
+    sheen.addColorStop(0.32, 'rgba(255,255,255,0.17)');
     sheen.addColorStop(0.56, 'rgba(255,255,255,0)');
     ctx.fillStyle = sheen;
     ctx.fillRect(x, top, w, length);
-    refraction(ctx, x, top, w, length, time, midi, power * Math.min(0.78, length/w));
+    refraction(ctx, x, top, w, length, time, midi, power * Math.min(0.7, length/w), playheadY);
     ctx.restore();
     const rim = ctx.createLinearGradient(x, 0, x+w, 0);
     rim.addColorStop(0, rgba(silver, 0.98));
@@ -368,58 +365,114 @@
     rim.addColorStop(1, rgba(silver, active ? 1 : 0.83));
     ctx.globalCompositeOperation = 'lighter';
     ctx.strokeStyle = rim;
-    ctx.lineWidth = Math.min(length/4, Math.max(1.1, w*0.058));
+    ctx.lineWidth = Math.min(length/4, Math.max(1, w*0.047));
     ctx.stroke();
     ctx.restore();
   }
 
-  function paintLumenKey(ctx, w, h, black, depth, light, time, midi) {
-    const base = black ? styles.lumen.black : styles.lumen.white;
-    const gap = Math.min(0.56, w * 0.03);
-    const radius = Math.min(w*0.13, h*0.07);
-    // The hinge stays at the rail. Only the playing end travels down and hides the lip.
-    const bottom = h - (black ? 0 : 0.8);
-    const front = bottom - h * (black ? 0.155 : 0.075) * (1 - 0.78*depth);
-    const strength = light ? light.alpha * (0.57 + 0.43*light.velocity) * Math.exp(-light.release*13) : 0;
-    if (black) {
-      const spread = w * (0.29 - 0.18*depth);
-      const shadow = ctx.createLinearGradient(-spread, 0, w+spread, 0);
-      shadow.addColorStop(0, '#03061300');
-      shadow.addColorStop(0.22, '#03061373');
-      shadow.addColorStop(0.78, '#03061387');
-      shadow.addColorStop(1, '#03061300');
-      ctx.fillStyle = shadow;
-      ctx.beginPath();
-      ctx.roundRect(-spread, 0, w+2*spread, bottom, w*0.45);
-      ctx.fill();
-      glow(ctx, w/2, bottom, w*0.91, spread*1.4, [8,10,18], 0.69);
-    }
+  // Feather the shadow at the front as well as the sides, without a per-key blur.
+  let keyShadow;
+  function makeKeyShadow() {
+    const tile = document.createElement('canvas');
+    tile.width = 192; tile.height = 512;
+    const ctx = tile.getContext('2d');
+    const shadow = ctx.createLinearGradient(0, 0, tile.width, 0);
+    shadow.addColorStop(0, '#03061300');
+    shadow.addColorStop(0.12, '#03061320');
+    shadow.addColorStop(0.24, '#03061396');
+    shadow.addColorStop(0.76, '#030613b8');
+    shadow.addColorStop(0.9, '#03061325');
+    shadow.addColorStop(1, '#03061300');
+    ctx.fillStyle = shadow;
+    ctx.fillRect(0, 0, tile.width, tile.height);
+    ctx.globalCompositeOperation = 'destination-in';
+    const fade = ctx.createLinearGradient(0, 432, 0, tile.height);
+    fade.addColorStop(0, '#000');
+    fade.addColorStop(0.66, '#00000070');
+    fade.addColorStop(1, '#00000000');
+    ctx.fillStyle = fade;
+    ctx.fillRect(0, 0, tile.width, tile.height);
+    return tile;
+  }
 
-    const edge = ctx.createLinearGradient(0, front, 0, bottom);
-    edge.addColorStop(0, black ? '#08090d' : '#9095a0');
-    edge.addColorStop(0.26, black ? '#21242e' : '#757a85');
-    edge.addColorStop(1, black ? '#040509' : '#464956');
+  function lumenFoot(ctx, w, h, depth) {
+    const spread = w * (0.47 - 0.25*depth);
+    ctx.drawImage(keyShadow ??= makeKeyShadow(), -spread, 0, w+2*spread, h+spread*0.64);
+    glow(ctx, w/2, h, w*1.1, spread*1.07, [4,6,17], 0.65);
+    glow(ctx, w/2, h, w*0.74, spread*0.38, [4,6,17], 0.82);
+    const wall = ctx.createLinearGradient(0, 0, 0, h);
+    wall.addColorStop(0, '#272b3d');
+    wall.addColorStop(0.42, '#0b0d17');
+    wall.addColorStop(0.85, '#181b29');
+    wall.addColorStop(1, '#02030a');
+    ctx.fillStyle = wall;
+    ctx.beginPath();
+    ctx.roundRect(0, 0, w, h, [0,0,w*0.09,w*0.09]);
+    ctx.fill();
+  }
+
+  function lumenFront(ctx, w, drop, black, light, strength) {
+    const gap = black ? 0 : Math.min(0.6, w*0.02);
+    const radius = Math.min(w*0.09, drop*0.38);
+    const edge = ctx.createLinearGradient(0, 0, 0, drop);
+    edge.addColorStop(0, black ? '#43495c' : '#c7ccdb');
+    edge.addColorStop(0.1, black ? '#262a3a' : '#a4aaba');
+    edge.addColorStop(0.63, black ? '#0a0b13' : '#6d7282');
+    edge.addColorStop(0.93, black ? '#030408' : '#424758');
+    edge.addColorStop(1, black ? '#020306' : '#232836');
     ctx.fillStyle = edge;
     ctx.beginPath();
-    ctx.roundRect(gap, 0, w-2*gap, bottom, [0,0,radius,radius]);
+    ctx.roundRect(gap, -radius, w-2*gap, drop+radius, [0,0,radius,radius]);
     ctx.fill();
+    const corners = ctx.createLinearGradient(0, 0, w, 0);
+    corners.addColorStop(0, '#0b102496');
+    corners.addColorStop(0.075, '#eef3ff26');
+    corners.addColorStop(0.2, '#eef3ff00');
+    corners.addColorStop(0.84, '#06081800');
+    corners.addColorStop(1, '#06081896');
+    ctx.fillStyle = corners;
+    ctx.fill();
+    if (strength > 0.002) {
+      ctx.fillStyle = rgba(light.col, strength * 0.51);
+      ctx.fill();
+    }
+  }
 
+  function lumenSurface(ctx, w, front, black, depth, light, strength, time, midi, travel = 0, offset = 0) {
+    const base = black ? styles.lumen.black : styles.lumen.white;
+    const gap = black ? w*0.024 : Math.min(0.6, w*0.02);
+    const radius = Math.min(w*0.088, front*0.065);
     const face = ctx.createLinearGradient(0, 0, 0, front);
     face.addColorStop(0, base[0]);
-    face.addColorStop(0.09, black ? '#10111a' : '#9094a2');
+    face.addColorStop(0.09, black ? '#171a26' : '#939bad');
     face.addColorStop(0.39, base[1]);
-    face.addColorStop(0.72, black ? '#0a0b11' : '#d5d8df');
-    face.addColorStop(0.975, base[2]);
-    face.addColorStop(1, black ? '#232633' : '#b4b9c3');
+    face.addColorStop(0.72, black ? '#10111b' : '#d8dce6');
+    face.addColorStop(0.956, base[2]);
+    face.addColorStop(0.984, black ? '#1e2130' : '#f1f3fa');
+    face.addColorStop(0.993, black ? '#51576b' : '#dce0e9');
+    face.addColorStop(1, black ? '#181a25' : '#979db0');
     ctx.fillStyle = face;
     ctx.beginPath();
-    ctx.roundRect(gap, 0, w-2*gap, front, [0,0,radius,radius]);
+    if (offset) {
+      // Below the neighboring keytops a white key travels straight down its slot.
+      const left = gap+offset, right = w-gap+offset;
+      const bend = front-Math.max(radius, travel);
+      ctx.moveTo(gap, 0);
+      ctx.lineTo(w-gap, 0);
+      ctx.lineTo(w-gap, bend);
+      ctx.lineTo(right, front-radius);
+      ctx.quadraticCurveTo(right, front, right-radius, front);
+      ctx.lineTo(left+radius, front);
+      ctx.quadraticCurveTo(left, front, left, front-radius);
+      ctx.lineTo(gap, bend);
+      ctx.closePath();
+    } else ctx.roundRect(gap, 0, w-2*gap, front, [0,0,radius,radius]);
     ctx.fill();
     ctx.save();
     ctx.clip();
     if (depth) {
       ctx.fillStyle = rgba([9,13,26], depth * (black ? 0.42 : 0.29));
-      ctx.fillRect(0, 0, w, front);
+      ctx.fillRect(-w*0.2, 0, w*1.4, front);
     }
     if (strength > 0.002) {
       const shine = ctx.createLinearGradient(0, 0, 0, front);
@@ -428,73 +481,112 @@
       shine.addColorStop(0.83, rgba(light.col, 0.63*strength));
       shine.addColorStop(1, rgba(light.col, 0.96*strength));
       ctx.fillStyle = shine;
-      ctx.fillRect(0, 0, w, front);
+      ctx.fillRect(-w*0.2, 0, w*1.4, front);
       refraction(ctx, 0, 0, w, front, time, midi, strength * 0.52);
       const sweep = Math.min(1, light.age / 0.18);
-      if (sweep < 1) glow(ctx, w/2, front*(1-(1-sweep)**2), w*0.89, h*0.28, silver, 0.68*(1-sweep)*strength);
+      if (sweep < 1) glow(ctx, w/2, front*(1-(1-sweep)**2), w*0.89, front*0.32, silver, 0.68*(1-sweep)*strength);
     }
     const sides = ctx.createLinearGradient(0, 0, w, 0);
     if (black) {
       sides.addColorStop(0, '#000107');
-      sides.addColorStop(0.067, '#e5eaff66');
+      sides.addColorStop(0.066, '#e5eaff70');
+      sides.addColorStop(0.089, '#b8c3fa34');
       sides.addColorStop(0.16, '#c2ccff13');
       sides.addColorStop(0.56, '#24273905');
       sides.addColorStop(0.89, '#0000084d');
-      sides.addColorStop(0.956, '#dbe1fa42');
+      sides.addColorStop(0.946, '#dbe1fa52');
       sides.addColorStop(1, '#010103');
     } else {
-      sides.addColorStop(0, '#20243470');
-      sides.addColorStop(0.063, rgba(silver, 0.45 * (1-depth)));
+      sides.addColorStop(0, rgba([32,36,52], 0.44+0.34*depth));
+      sides.addColorStop(0.048, rgba(silver, 0.58 * (1-depth)));
+      sides.addColorStop(0.075, rgba([19,22,42], 0.13*depth));
       sides.addColorStop(0.19, '#c9d0e300');
       sides.addColorStop(0.83, '#494a5500');
-      sides.addColorStop(0.975, rgba([27,32,46], 0.24+0.27*depth));
+      sides.addColorStop(0.97, rgba([27,32,46], 0.24+0.27*depth));
       sides.addColorStop(1, '#1618247a');
     }
     ctx.fillStyle = sides;
-    ctx.fillRect(0,0,w,front);
+    if (offset) {
+      ctx.fillRect(0, 0, w, front-travel);
+      ctx.transform(1, 0, offset/travel, 1, 0, front-travel);
+      ctx.fillRect(0, 0, w, travel);
+    } else ctx.fillRect(0, 0, w, front);
     if (black) {
-      const gloss = ctx.createLinearGradient(0, h*0.08, w*0.85, h*0.86);
+      const gloss = ctx.createLinearGradient(0, front*0.08, w*0.85, front);
       gloss.addColorStop(0, '#c7d2ff08');
       gloss.addColorStop(0.38, '#b4bef126');
-      gloss.addColorStop(0.4, '#7c8ab609');
+      gloss.addColorStop(0.43, '#7c8ab609');
       gloss.addColorStop(1, '#12162100');
       ctx.fillStyle = gloss;
       ctx.fillRect(0,0,w,front);
     }
     ctx.restore();
-    ctx.lineWidth = Math.min(1.2, w*0.055);
-    ctx.strokeStyle = rgba(silver, black ? 0.17 : 0.49*(1-depth));
-    ctx.stroke();
     if (strength > 0.002) {
       ctx.strokeStyle = rgba(light.col, strength);
-      ctx.lineWidth = Math.min(2, w*0.09);
+      ctx.lineWidth = Math.min(1.8, w*0.066);
       ctx.stroke();
     }
   }
 
-  // Share the two resting key surfaces. Animate only the keys that are moving or lit.
+  // Keep the three planes separate so a camera pan only changes their projection.
+  // Reuse the backing canvases when the camera zooms.
   const restingKeys = [];
-  function lumenKey(ctx, x, y, w, h, black, depth, light, time, midi) {
-    if (depth || (light && !light.ghosted && light.release < 0.5)) {
-      ctx.save(); ctx.translate(x,y);
-      paintLumenKey(ctx, w, h, black, depth, light, time, midi);
+  function keyLayer(tile, width, height, scale, dx, dy) {
+    tile.width = Math.ceil(width*scale);
+    tile.height = Math.ceil(height*scale);
+    const brush = tile.getContext('2d');
+    brush.scale(tile.width / width, tile.height / height);
+    brush.translate(dx, dy);
+    return brush;
+  }
+
+  function lumenKey(ctx, x, y, w, h, black, depth, light, time, midi, scale = 2, shear = 0) {
+    const travel = h * (black ? 0.11 : 0.067) * depth;
+    const lip = black ? 0.17 : 0.11;
+    const drop = h * lip - travel;
+    const front = h-drop;
+    const pad = w*0.64;
+    const shift = shear * drop;
+    if (!depth && (!light || light.ghosted || light.release >= 0.5)) {
+      const cache = restingKeys[Number(black)] ??= {
+        surface: document.createElement('canvas'), edge: document.createElement('canvas'),
+        foot: black && document.createElement('canvas'),
+      };
+      // Round up in device pixels so a seek and a continuous zoom use identical tiles.
+      const tw = Math.ceil(w*scale/2)*2/scale, th = Math.ceil(h*scale/8)*8/scale;
+      if (cache.scale !== scale || cache.w !== tw || cache.h !== th) {
+        const p = tw*0.64, d = th*lip;
+        if (black) lumenFoot(keyLayer(cache.foot, tw+2*p, th+p, scale, p, 0), tw, th, 0);
+        lumenFront(keyLayer(cache.edge, tw, d*1.4, scale, 0, d*0.4), tw, d, black, null, 0);
+        lumenSurface(keyLayer(cache.surface, tw, th-d, scale, 0, 0), tw, th-d, black, 0, null, 0);
+        cache.w = tw; cache.h = th; cache.scale = scale;
+      }
+      if (black) ctx.drawImage(cache.foot, x-pad-shift, y, w+2*pad, h+pad);
+      ctx.save();
+      ctx.transform(1, 0, -shear, 1, x, y+front);
+      ctx.drawImage(cache.edge, 0, -drop*0.4, w, drop*1.4);
       ctx.restore();
+      ctx.drawImage(cache.surface, x, y, w, front);
       return;
     }
-    const pad = black ? Math.ceil(w*0.6) : 0;
-    const width = w + 2*pad, height = h + pad;
-    const index = Number(black);
-    let cached = restingKeys[index];
-    if (!cached || cached.w !== w || cached.h !== h) {
-      const tile = document.createElement('canvas');
-      tile.width = Math.ceil(width*2); tile.height = Math.ceil(height*2);
-      const brush = tile.getContext('2d');
-      brush.scale(tile.width/width, tile.height/height);
-      brush.translate(pad, 0);
-      paintLumenKey(brush, w, h, black, 0, null);
-      cached = restingKeys[index] = {w,h,tile};
+    const strength = light ? light.alpha * (0.57 + 0.43*light.velocity) * Math.exp(-light.release*13) : 0;
+    ctx.save();
+    ctx.translate(x,y);
+    if (black) {
+      // The top stays under the strike. The foot recedes towards the camera's center.
+      ctx.save();
+      ctx.translate(-shift, 0);
+      lumenFoot(ctx, w, h, depth);
+      ctx.restore();
     }
-    ctx.drawImage(cached.tile, x-pad, y, width, height);
+    // Cancel the keyboard's perspective shear on the vertical face only.
+    const offset = black ? 0 : -travel*shear;
+    ctx.save();
+    ctx.transform(1, 0, -shear, 1, offset, front);
+    lumenFront(ctx, w, drop, black, light, strength);
+    ctx.restore();
+    lumenSurface(ctx, w, front, black, depth, light, strength, time, midi, travel, offset);
+    ctx.restore();
   }
 
   // A single white diffraction pattern can be composited over any hand or track color.
@@ -563,7 +655,7 @@
   }
 
   function lumenLights(ctx, width, y, time, expression, particles, still, layout) {
-    const unit = Math.max(10, width/52);
+    const unit = Math.max(10, layout[21]?.width ?? width/52);
     const t = still ? 0 : time;
     const railSize = Math.max(1.5, unit*0.092);
     ctx.save();
@@ -794,7 +886,9 @@
       const lane = lanes[upper ? 0 : 1];
       const beat = Math.round((n.ticks == null ? n.start * 2 : n.ticks / ppq) * 4) / 4;
       let chord = lane.at(-1);
-      if (!chord || chord.beat !== beat) {
+      // An unassigned note uses the nearest clef without inheriting a muted hand.
+      if (chord?.beat === beat && chord.hand !== hand) chord = lane.at(-2);
+      if (!chord || chord.beat !== beat || chord.hand !== hand) {
         chord = {beat, heads: [], duration: 0, hand, start: n.start, end: n.end, velocity: 0};
         lane.push(chord);
       }
@@ -815,7 +909,7 @@
       }
       for (let i = 0; i < lane.length; i++) {
         const a = lane[i], b = lane[i + 1];
-        if (!b || a.duration >= 0.85 || b.duration >= 0.85 ||
+        if (!b || b.hand !== a.hand || a.duration >= 0.85 || b.duration >= 0.85 ||
             b.beat - a.beat > 0.5 || Math.floor(a.beat) !== Math.floor(b.beat)) continue;
         a.up = b.up = a.top + b.top + a.bottom + b.bottom >= 0;
         const edge = a.up ? Math.min(a.top, b.top) - 6 : Math.max(a.bottom, b.bottom) + 6;
@@ -1202,10 +1296,12 @@
     silk.addColorStop(0.14, rgba(ink, 1));
     silk.addColorStop(0.42, rgba(color, 1));
     silk.addColorStop(0.86, rgba(ink, 1));
+    silk.addColorStop(0.95, '#f9ce7d');
     silk.addColorStop(1, '#d59643');
     ctx.fillStyle = silk;
     ctx.fill();
-    ctx.lineWidth = Math.min(1.15, w * 0.09);
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = Math.min(2.5, w * 0.046, h * 0.18);
     ctx.strokeStyle = active ? '#ffda7b' : '#90551b99';
     ctx.stroke();
     ctx.clip();
@@ -1217,13 +1313,19 @@
     fold.addColorStop(1, '#ffe3a9');
     ctx.fillStyle = fold;
     ctx.fillRect(x, y, w, h);
+    ctx.strokeStyle = '#fff3c88c';
+    ctx.lineWidth = Math.min(1.8, w * 0.032);
+    ctx.beginPath();
+    ctx.moveTo(x + w * 0.17, y);
+    ctx.bezierCurveTo(x + w * 0.29, y + bend, x + w * 0.17, y + h - bend, x + w * 0.09, y + h);
+    ctx.stroke();
   }
 
   function comet(ctx, x, y, w, h, color, velocity, active) {
     const cx = x + w / 2, bottom = y + h;
-    const tip = Math.min(w * 0.62, h * 0.37);
+    const tip = Math.min(w * 0.62, h * 0.34);
     glow(ctx, cx, y + h * 0.56, w * 1.1, h * 0.48, color, active ? 0.55 : 0.19 + 0.26 * velocity);
-    glow(ctx, cx, bottom - tip, w * 1.25, w * 1.52, color, 0.18 + 0.24 * velocity);
+    glow(ctx, cx, bottom - tip, w * 1.25, Math.min(w * 1.52, h), color, 0.18 + 0.24 * velocity);
     ctx.beginPath();
     ctx.moveTo(cx, y);
     ctx.quadraticCurveTo(x + w * 0.85, y + h * 0.64, x + w, bottom - tip);
@@ -1232,7 +1334,8 @@
     ctx.quadraticCurveTo(x + w * 0.15, y + h * 0.64, cx, y);
     ctx.closePath();
     ctx.strokeStyle = 'rgba(8,14,28,0.6)';
-    ctx.lineWidth = w * 0.16;
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = Math.min(w * 0.13, h * 0.21, 4);
     ctx.stroke();
     const tail = ctx.createLinearGradient(0, y, 0, bottom);
     tail.addColorStop(0, rgba(color, 0.28));
@@ -1241,18 +1344,26 @@
     ctx.fillStyle = tail;
     ctx.fill();
     ctx.strokeStyle = tail;
-    ctx.lineWidth = Math.min(1.25, w * 0.13);
+    ctx.lineWidth = Math.min(2, w * 0.044, h * 0.15);
     ctx.stroke();
     const core = ctx.createLinearGradient(0, y, 0, bottom);
     core.addColorStop(0, '#ffffff00');
+    core.addColorStop(0.48, '#ffffff33');
     core.addColorStop(0.84, 'rgba(255,255,255,' + (0.16 + velocity * 0.37) + ')');
     core.addColorStop(1, '#fff8ea');
     ctx.fillStyle = core;
     ctx.beginPath();
     ctx.moveTo(cx, y);
-    ctx.lineTo(cx + w * 0.19, bottom - tip);
+    ctx.quadraticCurveTo(cx + w * 0.05, y + h * 0.56, cx + w * 0.21, bottom - tip);
     ctx.lineTo(cx, bottom);
-    ctx.lineTo(cx - w * 0.19, bottom - tip);
+    ctx.lineTo(cx - w * 0.21, bottom - tip);
+    ctx.quadraticCurveTo(cx - w * 0.05, y + h * 0.56, cx, y);
+    ctx.fill();
+    ctx.fillStyle = core;
+    ctx.beginPath();
+    ctx.moveTo(cx, y + h * 0.48);
+    ctx.lineTo(x + w, bottom - tip);
+    ctx.lineTo(cx, bottom);
     ctx.fill();
     ctx.fillStyle = '#fff9f1';
     ctx.beginPath();
@@ -1263,12 +1374,18 @@
     ctx.fill();
   }
 
-  // Share the painted surface across notes. Only the artwork is quantized, never the MIDI bounds.
+  // Reuse small sprites in dense passages. Never stretch a tile beyond its pixel resolution.
   const sprites = new Map();
   function drawSprite(ctx, style, x, y, width, height, color, velocity, active) {
     const w = 32;
-    const ratio = height / width;
-    const h = Math.max(2, Math.min(768, Math.round(w * 2 ** (Math.round(Math.log2(ratio) * 6) / 6))));
+    const h = Math.max(2, Math.ceil(w * height / width));
+    const draw = style === 'symphony' ? ribbon : comet;
+    if (width > w || h > 768 || width * (ctx.getTransform?.()?.a ?? 1) > w) {
+      ctx.save();
+      draw(ctx, x, y, width, height, color, velocity, active);
+      ctx.restore();
+      return;
+    }
     const shade = Math.round(velocity * 5);
     const key = [style, h, color, shade, active].join(':');
     let tile = sprites.get(key);
@@ -1277,7 +1394,6 @@
       tile = document.createElement('canvas');
       tile.width = w + pad * 2;
       tile.height = h + pad * 2;
-      const draw = style === 'symphony' ? ribbon : comet;
       draw(tile.getContext('2d'), pad, pad, w, h, color, shade / 5, active);
       if (sprites.size >= 128) sprites.delete(sprites.keys().next().value);
       sprites.set(key, tile);
@@ -1306,9 +1422,10 @@
       const sway = Math.min(0.8, width * 0.07);
       ctx.translate(Math.sin(phase) * sway, Math.cos(phase * 0.7) * 0.45);
     }
-    const radius = Math.min(3, width / 2, height / 2);
+    const radius = Math.min(10, width * 0.19, height / 2);
     ctx.beginPath();
     if (styleId === 'sketch') {
+      ctx.lineJoin = 'round';
       sketchShape(ctx,x,y,width,height,phase);
     } else {
       ctx.roundRect(x, y, width, height, radius);
@@ -1319,12 +1436,23 @@
       ctx.stroke();
     }
     if (styleId === 'sketch') {
-      ctx.fillStyle = rgba(color, active ? 0.24 : 0.12);
+      const wash = ctx.createLinearGradient(x, y, x + width, y);
+      wash.addColorStop(0, rgba(color, active ? 0.42 : 0.22));
+      wash.addColorStop(0.58, rgba(color, active ? 0.19 : 0.08));
+      wash.addColorStop(1, rgba(color, active ? 0.35 : 0.16));
+      ctx.fillStyle = wash;
       ctx.fill();
       ctx.strokeStyle = rgba(color, 0.83);
-      ctx.lineWidth = 1.6;
+      ctx.lineWidth = Math.min(2.4, 1.15 + width * 0.024);
       ctx.stroke();
       ctx.clip();
+      if (width > 18 && height > 10) {
+        const inset = Math.min(3.5, width * 0.09, height * 0.18);
+        sketchShape(ctx,x+inset,y+inset,width-inset*2,height-inset*2,phase+1.7);
+        ctx.lineWidth = 0.85;
+        ctx.strokeStyle = rgba(color, 0.48);
+        ctx.stroke();
+      }
       ctx.strokeStyle = rgba(color, 0.34);
       ctx.lineWidth = 1;
       sketchHatch(ctx,x,y,width,height,phase,!!motion);
@@ -1337,9 +1465,12 @@
       }
     } else if (styleId === 'resonance') {
       const glass = ctx.createLinearGradient(x, 0, x + width, 0);
+      const rim = color.map(v => Math.round(120 + v * 0.5));
       glass.addColorStop(0, rgba(color, 0.88));
+      glass.addColorStop(0.065, rgba(rim, 0.86));
       glass.addColorStop(0.15, rgba(color, 0.56));
       glass.addColorStop(0.63, rgba(color, 0.32));
+      glass.addColorStop(0.92, rgba(color, 0.64));
       glass.addColorStop(1, rgba(color, 0.8));
       ctx.shadowBlur = 4 + velocity * 5;
       ctx.shadowColor = rgba(color, 0.45);
@@ -1349,32 +1480,44 @@
       ctx.clip();
       const bevel = ctx.createLinearGradient(0, y, 0, y + height);
       bevel.addColorStop(0, '#ffffff90');
-      bevel.addColorStop(Math.min(0.42, 5 / height), '#ffffff00');
-      bevel.addColorStop(0.77, '#ffffff00');
+      bevel.addColorStop(Math.min(0.42, 1.8 * radius / height), '#ffffff00');
+      bevel.addColorStop(Math.max(0.58, 1 - 2.4 * radius / height), '#ffffff00');
       bevel.addColorStop(1, rgba(color, 0.8));
       ctx.fillStyle = bevel;
       ctx.fillRect(x, y, width, height);
-      ctx.lineWidth = 1.7;
-      ctx.strokeStyle = rgba(color.map(v => Math.round(120 + v * 0.5)), 0.84);
+      ctx.lineWidth = Math.min(3, 1.1 + width * 0.04);
+      ctx.strokeStyle = rgba(rim, 0.84);
       ctx.stroke();
-      ctx.fillStyle = '#ffffff50';
-      ctx.fillRect(x + 1.6, y + 3, 0.85, Math.max(0, height * 0.58 - 3));
+      ctx.fillStyle = '#ffffff28';
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + width, y);
+      ctx.lineTo(x + width, y + Math.min(height * 0.2, width * 0.6));
+      ctx.quadraticCurveTo(x + width * 0.43, y + radius, x, y + Math.min(height * 0.5, width));
+      ctx.fill();
     } else {
       if (active) {
         ctx.shadowColor = rgba(color, 0.7);
         ctx.shadowBlur = 14;
       }
       const gloss = ctx.createLinearGradient(x, 0, x + width, 0);
-      gloss.addColorStop(0, rgba(color, 0.55 + velocity * 0.4));
-      gloss.addColorStop(1, rgba(color, 0.35 + velocity * 0.45));
+      gloss.addColorStop(0, rgba(color, 0.45 + velocity * 0.4));
+      gloss.addColorStop(0.16, rgba(color, 0.6 + velocity * 0.4));
+      gloss.addColorStop(0.83, rgba(color, 0.39 + velocity * 0.45));
+      gloss.addColorStop(1, rgba(color, 0.31 + velocity * 0.4));
       ctx.fillStyle = gloss;
       ctx.fill();
       ctx.shadowBlur = 0;
+      const sheen = ctx.createLinearGradient(x, y, x, y + height);
+      sheen.addColorStop(0, '#ffffff92');
+      sheen.addColorStop(Math.min(0.4, radius * 1.4 / height), '#ffffff0d');
+      sheen.addColorStop(Math.max(0.6, 1 - radius * 2 / height), '#10092300');
+      sheen.addColorStop(1, '#10092352');
+      ctx.fillStyle = sheen;
+      ctx.fill();
       ctx.strokeStyle = rgba(color, active ? 1 : 0.6);
-      ctx.lineWidth = 1;
+      ctx.lineWidth = Math.min(2.2, 0.7 + width * 0.02);
       ctx.stroke();
-      ctx.fillStyle = 'rgba(255,255,255,0.22)';
-      ctx.fillRect(x + 1, y + 1, Math.max(0, width - 2), Math.min(2, height / 4));
     }
     ctx.restore();
   }

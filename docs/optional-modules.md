@@ -244,11 +244,19 @@ Use **Tracks & rhythm** to select tracks, change the staff split or choose finer
 rhythm detail. **Readable (adaptive)** is the default. It chooses a rhythmic
 grid for the passage, groups nearby chord attacks and simplifies releases.
 For a fixed level of detail choose Clean, Standard or Detailed. One source
-track can contain notes for both staves. Named left/right tracks determine
-the staff. At the default C4 split, detection considers note timing, hand
-movement, held notes, chord span and separate registers. A custom split
-applies to unnamed tracks and is saved for this MIDI. Manual hand corrections
-take priority. Each staff keeps its own straight or triplet rhythm.
+track can contain notes for both staves. LazyMIDI keeps named left and right
+parts. At the default C4 split it also checks whether unnamed tracks or
+channels form two playable parts. It compares their ranges and how they move
+while playing together. When the parts are clear, each stays on its original
+staff through crossings. This also works for locally imported MuseScore MIDI.
+
+For parts without a hand assignment, including single-track audio conversions,
+LazyMIDI follows each melodic line and considers the tempo, held keys and
+chord spans. A free hand can take a fast leap. Two hands can follow parallel
+octaves or trade phrases in different registers. The score, note colors, mute
+controls, animation and split MIDI all use the same assignments.
+A custom split applies to unnamed tracks and is saved for this MIDI. Manual
+corrections take priority. Each staff keeps its own straight or triplet rhythm.
 Sustained register changes choose a suitable clef. Eighth-note triplets in 4/4
 use six-note beams across each half-bar when the passage is continuous.
 Notation groups chords, simplifies short releases into staccato
@@ -323,18 +331,44 @@ Song previews open a reusable visualizer window with Basic synth, imported SF2
 fonts, appearance controls, hand assignment and video export. Closing the
 window stops playback and keeps its loaded font cached until the app exits.
 Use **Edit hands** to select a note near the playhead and assign it left or
-right, or choose **Use estimate**. These edits stay in `converter/data/piano-hands`
+right. Choose **Use original** or **Use estimate** to undo a correction.
+These edits stay in `converter/data/piano-hands`
 and update the open score, both players and video exports. **Left** and **Right**
-mute individual hands. Other instruments keep playing. Use **Edit hands →
-Export split-hand MIDI** to save a copy with separate hand tracks. The
-Library **Export** button still exports the original MIDI. The app hides
-`_lazymidi` in song titles and keeps it in filenames.
+mute individual hands. Muted notes and animated hands stay visible at 20%
+opacity, and the camera keeps both hands in frame. Other instruments keep
+playing. Use **Edit hands → Export split-hand MIDI** to save a copy with
+separate hand tracks. The Library **Export** button still exports the
+original MIDI. The app hides `_lazymidi` in song titles and keeps it in
+filenames.
 
-Open **Appearance** to pick a theme, key style and note style. **Lumen** uses
-your hand or track colors. Its **Note direction** defaults to **Falling**.
-With **Rising**, notes grow from the keys and drift away on release.
+Open **Appearance → Themes** to choose a theme and toggle **Animated hands**
+and **Camera movement** separately. Both start on in **Lumen**, the default
+when no theme is saved. Turn off **Show clothing** for a hands-only view
+that fades at the wrists. Each theme remembers these choices. The player
+respects the system preference for reduced motion. WebGL 2 draws the 3D hands.
+On devices without WebGL 2, the player draws a simpler version with the same
+joint positions and timing. The hands wait over the opening keys until playback
+starts. During rests, each hand relaxes and prepares for its next notes.
+Fingers stay close to the keys during quiet runs, and the wrist lifts
+and rebounds on accents. When velocities are nearly uniform, the player uses
+rhythm, note lengths and pauses to shape each hand's movement.
+Fingers can release independently to prepare a leap or roll a wide chord.
+These gestures preserve audio, key lighting and MIDI timing. An unplayable
+passage can still have more keys lit than fingers touching them.
+The camera follows a passage and widens ahead of large jumps. Seeking and
+video export use the same camera path and finger positions as playback.
 
-In **Background & Sheet Music → Background type**, choose **Classic**,
+Use **Keys & notes** to set key style, note style and colors. Lumen notes
+fall by default and their trails fade softly. With **Rising**, notes grow
+from the keys and drift away on release. The **Sheet music** tab controls
+the score behind the notes.
+
+The preview starts at full quality. If playback stutters, turn on
+**Appearance → Keys & notes → Performance mode**. It draws the preview at
+75% of its usual width and height across all themes. Video exports keep
+the resolution and quality selected in **Render video**.
+
+In **Background → Background type**, choose **Classic**,
 **Sketchbook**, **Symphony**, **Resonance**, **Supernova** or **Lumen**.
 The background is saved separately for each theme. Switching it keeps your
 keys, notes, direction and sheet settings. **Match theme** restores the
@@ -343,10 +377,19 @@ ambient effect and media selection. Imported files stay on disk.
 
 ![Lumen's glass notes and pearl keys over the Supernova eclipse during MIDI playback](screenshots/lumen-supernova.webp)
 
-Use **Save appearance** to save immediately. Video export uses the same
-background and note direction as playback. It renders offline when the system
-supports it. Video backgrounds, animated GIFs and larger exports use real-time
-rendering. Keep the window visible during either mode.
+Appearance changes preview and save automatically. Choose **Done** to close
+the panel. **Render video** starts with **Match window** and remembers the
+last framing you used. Landscape, portrait and square preview the chosen crop
+while the panel is open. Closing the panel, finishing a render or cancelling
+restores the full window for playback.
+
+Choose **Fast** for 1080p at 30 fps, **High** for 1080p at 60 fps or **Ultra**
+for up to 4K at 60 fps. **Advanced** lets you change the dimensions while
+keeping the aspect ratio, set frame rate and bitrate, and choose an encoder
+preference. Check the displayed size and encoder before **Start render**.
+Video backgrounds, animated GIFs, songs that exceed the audio memory limit
+and unsupported offline encoders use real-time recording. Keep the window
+visible during recording. Frame rate and audio sync can vary in this mode.
 
 Load `extension/` as an unpacked Chromium extension and keep Converter enabled.
 It connects automatically. Page buttons appear only when the local service is

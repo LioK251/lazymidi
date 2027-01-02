@@ -3,6 +3,7 @@
 /src-tauri/icons/ios/
 /node_modules/
 /dist/
+/public/converter/piano-motion.wasm
 /artifacts/
 /website/
 /src-tauri/gen/
@@ -10,6 +11,9 @@
 /test-results/
 /playwright-report/
 /local-tests/
+# Local planning notes and verification output
+/docs/*-plan.md
+/coverage/
 # Manual smoke-test libraries created beside a receipt in the checkout
 *.converter/
 # Default output of the documented custom ONNX model exporter

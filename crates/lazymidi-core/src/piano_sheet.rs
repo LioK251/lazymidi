@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 mod hands;
-pub use hands::{analyze, split_midi, Hand, HandSettings};
+pub use hands::{analyze, analyze_with_source, split_midi, Hand, HandSettings};
 mod layout;
 mod rhythm;
 #[cfg(test)]
@@ -147,7 +147,7 @@ fn notes_and_marks(smf: &Smf) -> Result<Parsed, String> {
                                 tracks.push(Track {
                                     id: format!("{track_no}:{channel}"),
                                     name: name.clone(),
-                                    piano: programs[slot] < 8,
+                                    piano: false,
                                     source: (track_no, channel),
                                 });
                             }
@@ -163,8 +163,10 @@ fn notes_and_marks(smf: &Smf) -> Result<Parsed, String> {
                                 .and_then(VecDeque::pop_front)
                             {
                                 if event.tick > start {
+                                    let track = ids[slot].unwrap();
+                                    tracks[track].piano |= piano;
                                     notes.push(Played {
-                                        track: ids[slot].unwrap(),
+                                        track,
                                         pitch,
                                         start: start as f64 / ppq,
                                         end: event.tick as f64 / ppq,
@@ -269,7 +271,7 @@ pub fn generate_with_hands(
     let (tracks, mut notes, changes) = notes_and_marks(&smf)?;
     let indices = selected_tracks(&tracks, track_ids)?;
     let selection: BTreeSet<_> = indices.iter().copied().collect();
-    hands::assign(&mut notes, &tracks, &changes, smf.division, settings)?;
+    let source_hands = hands::assign(&mut notes, &tracks, &changes, smf.division, settings)?;
     notes.retain(|note| selection.contains(&note.track));
     if notes.is_empty() {
         return Err("The selected tracks have no playable notes.".into());
@@ -322,7 +324,7 @@ pub fn generate_with_hands(
     }
     let musicxml = xml::score(&score_title(filename), &staves, &marks, end)?;
     let mut metadata = json!({
-        "hands": {"notes":assignments},
+        "hands": {"notes":assignments, "source_hands":source_hands},
         "musicxml": musicxml, "split": split, "rhythm": rhythm,
         "tracks": tracks.iter().map(|t|json!({"id":t.id,"name":t.name,"piano":t.piano})).collect::<Vec<_>>(),
         "track_ids": indices.iter().map(|&i|&tracks[i].id).collect::<Vec<_>>()

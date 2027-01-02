@@ -4,6 +4,8 @@ import {runInNewContext} from "node:vm";
 import {JSDOM} from "jsdom";
 import {expect,it,vi} from "vitest";
 
+const motionModule = new WebAssembly.Module(new Uint8Array(readFileSync("public/converter/piano-motion.wasm")));
+
 function player(score=false){
   const dom=new JSDOM(readFileSync("public/converter/visualizer.html","utf8"),{url:"http://localhost/converter/visualizer.html",pretendToBeVisual:true});
   const document=dom.window.document;
@@ -13,24 +15,102 @@ function player(score=false){
   const ctx:any=new Proxy({globalAlpha:1,save(){stack.push(this.globalAlpha);},restore(){this.globalAlpha=stack.pop()??1;},createLinearGradient:()=>({addColorStop(){}}),createRadialGradient:()=>({addColorStop(){}})}, {get(target:any,key){return key in target?target[key]:(target[key]=vi.fn());}});
   ctx.createImageData=vi.fn((w:number,h:number)=>({data:new Uint8ClampedArray(w*h*4)}));
   ctx.createPattern=vi.fn(()=>({}));
+  ctx.canvas=document.getElementById("pv-canvas");
   dom.window.HTMLCanvasElement.prototype.getContext=()=>ctx;
   document.querySelector(".pv-stage")!.getBoundingClientRect=()=>({width:1040,height:500} as DOMRect);
   let clock=1000;
-  const settings:any={visualizer_style:"sketch",visualizer_particles:false,visualizer_scenes:{}};
+  const settings:any={visualizer_style:"sketch",visualizer_particles:false,visualizer_scenes:{lumen:{animated_hands:false,camera_motion:false}}};
   const reduced={matches:false};
   const images:any[]=[];
   class Image {tagName="IMG";naturalWidth=100;naturalHeight=100;src="";crossOrigin="";onerror=()=>{};onload=()=>{};constructor(){images.push(this);}}
   const window:any={devicePixelRatio:1,matchMedia:()=>reduced,addEventListener:dom.window.addEventListener.bind(dom.window),resolveVisualizerBackground:(path:string)=>path?.startsWith("/visualizer-backgrounds/")?"http://converter.localhost"+path:null};
-  const context={window,document,Image,Option:dom.window.Option,console,parent:{postMessage:vi.fn()},location:{origin:"http://localhost"},performance:{now:()=>clock},requestAnimationFrame:vi.fn(()=>1),cancelAnimationFrame:vi.fn(),loadSheetsSettingsSync:()=>settings,loadSheetsSettings:async()=>settings,saveSheetsSettings:vi.fn(),setTimeout,clearTimeout,setInterval,clearInterval};
-  for(const file of ["piano-enhancements.js","piano-styles.js"])runInNewContext(readFileSync("public/converter/"+file,"utf8"),context);
+  const context={window,document,Image,Path2D:class {moveTo(){} lineTo(){} addPath(){} bezierCurveTo(){} quadraticCurveTo(){} closePath(){}},Option:dom.window.Option,console,parent:{postMessage:vi.fn()},location:{origin:"http://localhost"},performance:{now:()=>clock},requestAnimationFrame:vi.fn((_:FrameRequestCallback)=>1),cancelAnimationFrame:vi.fn(),loadSheetsSettingsSync:()=>settings,loadSheetsSettings:async()=>settings,saveSheetsSettings:vi.fn(),setTimeout,clearTimeout,setInterval,clearInterval};
+  for(const file of ["piano-enhancements.js","piano-styles.js","piano-motion.js"])runInNewContext(readFileSync("public/converter/"+file,"utf8"),context);
+  window.testMotion=new WebAssembly.Instance(motionModule).exports;
   const artwork=window.PianoStyles;artwork.paper=vi.fn();
   const note=vi.spyOn(artwork,"note");const key=vi.spyOn(artwork,"keyboardDetail");
   // Exercise the actual render loop with a controlled clock and MIDI window, without starting audio.
-  const source=readFileSync("public/converter/piano-visualizer.js","utf8").replace(/\}\)\(\);\s*$/,`window.testPlayer={status:toolStatus,render:renderFrame,stop:stopPlayback,setup(notes,time,paused=false){allNotes=notes;sourceNotes=Object.fromEntries(notes.map(n=>[n.id,n.id]));maxNoteDuration=10;totalDuration=30;handEstimates=Object.fromEntries(notes.map(n=>[n.id,n.hand]));pauseOffset=time;isPlaying=true;isPaused=paused;startTimeFallback=performance.now()/1000-time;},layout:()=>pianoKeyLayout};})();`);
+  const source=readFileSync("public/converter/piano-visualizer.js","utf8").replace(/\}\)\(\);\s*$/,`window.testPlayer={applyHands,resizeCanvas,frameClock(stamp,audio){audioCtx={currentTime:audio,state:"running"};return playbackFrameTime(stamp);},status:toolStatus,render:renderFrame,stop:stopPlayback,setup(notes,time,paused=false){motion=window.testMotion;motionPlanned=false;allNotes=notes;sourceNotes=Object.fromEntries(notes.map(n=>[n.id,n.id]));maxNoteDuration=10;totalDuration=30;handEstimates=Object.fromEntries(notes.map(n=>[n.id,n.hand]));pauseOffset=time;isPlaying=true;isPaused=paused;startTimeFallback=performance.now()/1000-time;},layout:()=>pianoKeyLayout};})();`);
   runInNewContext(source,context);
-  return {dom,document,ctx,settings,artwork,note,window,status:window.testPlayer.status,key,reduced,images,render:window.testPlayer.render,setup:window.testPlayer.setup,stop:window.testPlayer.stop,layout:window.testPlayer.layout,advance:()=>{clock+=150;},close:()=>{window.testPlayer.status('');dom.window.close();}};
+  function tick(){
+    const raf=context.requestAnimationFrame;
+    const [next]=raf.mock.lastCall!;
+    raf.mockClear();
+    clock+=150;
+    next(clock);
+  }
+  return {raf:context.requestAnimationFrame,tick,dom,document,ctx,settings,artwork,note,window,status:window.testPlayer.status,key,reduced,images,render:window.testPlayer.render,setup:window.testPlayer.setup,stop:window.testPlayer.stop,layout:window.testPlayer.layout,advance:()=>{clock+=150;},close:()=>{window.testPlayer.status('');dom.window.close();}};
 }
 const notes=[{id:"l",midi:48,start:0,end:2,releaseEnd:5,velocity:0.8,track:0,piano:true,hand:"left"},{id:"r",midi:61,start:0,end:2,releaseEnd:5,velocity:0.8,track:1,piano:true,hand:"right"}];
+
+it.each([1,2])("scales only the preview bitmap and keeps note coordinates fixed at DPR %i",dpr=>{
+  const p=player();try{
+    p.window.devicePixelRatio=dpr;
+    const canvas=p.ctx.canvas;
+    const bitmap=()=>[canvas.width,canvas.height];
+    p.setup(notes,1,true);p.render();
+    expect(bitmap()).toEqual([1040*dpr,500*dpr]);
+    const layout=p.layout(),first=p.note.mock.calls[0].slice(2,6);
+    p.settings.visualizer_performance_mode=true;
+    p.note.mockClear();p.render();
+    expect(bitmap()).toEqual([780*dpr,375*dpr]);
+    expect(p.ctx.setTransform).toHaveBeenLastCalledWith(.75*dpr,0,0,.75*dpr,0,0);
+    expect(p.layout()).toEqual(layout);
+    expect(p.note.mock.calls[0].slice(2,6)).toEqual(first);
+    p.window.testPlayer.resizeCanvas({width:900,height:1600,bitmapWidth:2160,bitmapHeight:3840});
+    p.render({style:"lumen",settings:p.settings,time:1});
+    expect(bitmap()).toEqual([2160,3840]);
+    p.render();expect(bitmap()).toEqual([780*dpr,375*dpr]);
+    p.settings.visualizer_performance_mode=false;p.render();
+    expect(bitmap()).toEqual([1040*dpr,500*dpr]);
+  }finally{p.close();}
+});
+
+it("sleeps on a still preview and wakes for scrubbing, appearance and playback",()=>{
+  const p=player();try{
+    const change=(detail:string)=>p.dom.window.dispatchEvent(new p.dom.window.CustomEvent("piano-style-change",{detail}));
+    p.setup(notes,1,true);change("lumen");
+    p.window.setVisualizerActive(true);
+    p.tick();expect(p.raf).not.toHaveBeenCalled();
+    p.note.mockClear();
+    const slider=p.document.getElementById("pv-seek") as HTMLInputElement;
+    for(const time of [1.1,1.2,1.3]){
+      slider.value=String(time);slider.dispatchEvent(new p.dom.window.Event("input"));
+    }
+    expect(p.raf).toHaveBeenCalledOnce();p.tick();
+    expect(p.note).toHaveBeenCalled();expect(p.raf).not.toHaveBeenCalled();
+    const draw=vi.spyOn(p.window.PianoMotion,"draw");
+    Object.assign(p.settings.visualizer_scenes.lumen,{animated_hands:true});
+    change("lumen");expect(draw.mock.lastCall?.[6]).toBe(true);
+    p.settings.visualizer_scenes.lumen.show_clothing=false;
+    change("lumen");expect(draw.mock.lastCall?.[6]).toBe(false);
+    expect(p.raf).not.toHaveBeenCalled();
+    p.setup(notes,1,false);p.render();p.tick();expect(p.raf).toHaveBeenCalledOnce();
+    p.setup(notes,1,true);p.tick();expect(p.raf).not.toHaveBeenCalled();
+    p.stop();change("sketch");expect(p.raf).toHaveBeenCalledOnce();
+    p.reduced.matches=true;p.tick();expect(p.raf).not.toHaveBeenCalled();
+  }finally{p.close();}
+});
+
+it("refreshes a moving background while paused and stops for reduced motion or a still image",()=>{
+  const p=player();try{
+    p.setup(notes,1,true);
+    const scene=p.settings.visualizer_scenes.lumen;
+    const change=()=>p.dom.window.dispatchEvent(new p.dom.window.CustomEvent("piano-style-change",{detail:"lumen"}));
+    const url="/visualizer-backgrounds/"+"d".repeat(32);
+    Object.assign(scene,{mode:"image",media_type:"image",media_url:url+".gif"});
+    change();expect(p.raf).toHaveBeenCalledOnce();
+    p.reduced.matches=true;p.tick();expect(p.raf).not.toHaveBeenCalled();
+    p.reduced.matches=false;scene.media_url=url+".png";change();
+    expect(p.raf).not.toHaveBeenCalled();
+    const video=p.dom.window.HTMLVideoElement.prototype;
+    Object.defineProperties(video,{videoWidth:{value:1280},videoHeight:{value:720}});
+    video.play=vi.fn(async()=>{});video.pause=vi.fn();video.load=vi.fn();
+    Object.assign(scene,{mode:"video",media_type:"video",media_url:url+".mp4"});
+    change();expect(p.raf).toHaveBeenCalledOnce();
+    scene.mode="theme";p.tick();expect(p.raf).not.toHaveBeenCalled();
+  }finally{p.close();}
+});
 
 it("runs the score transport clock without drawing the falling-note canvas",()=>{
   const p=player(true);try{
@@ -38,6 +118,24 @@ it("runs the score transport clock without drawing the falling-note canvas",()=>
     expect(p.window.onPianoPlayback).toHaveBeenLastCalledWith({time:1.25,duration:30,playing:true});
     expect(p.note).not.toHaveBeenCalled();expect(p.ctx.fillRect).not.toHaveBeenCalled();
     p.stop();expect(p.window.onPianoPlayback).toHaveBeenLastCalledWith({time:0,duration:30,playing:false});
+  }finally{p.close();}
+});
+
+it("keeps live motion even across audio blocks and resets on a seek or pause",()=>{
+  const p=player();try{
+    p.setup(notes,1);
+    const clock=p.window.testPlayer.frameClock;
+    let previous=clock(0,1);
+    for(let frame=1;frame<=60;frame++){
+      const audio=1+Math.round(frame*100/60)/100;
+      const time=clock(frame*1000/60,audio);
+      expect(Math.abs(time-previous-1/60)).toBeLessThan(0.001);
+      expect(Math.abs(time-audio)).toBeLessThan(0.006);
+      previous=time;
+    }
+    expect(clock(1016,8.5)).toBe(8.5);
+    p.setup(notes,3.5,true);
+    expect(clock(1033,8.51)).toBe(3.5);
   }finally{p.close();}
 });
 
@@ -261,7 +359,7 @@ it("exports rising Lumen over Sketchbook and falls back to Lumen for unknown bac
   const p=player();try{
     p.setup(notes,0.25);p.render();p.artwork.paper.mockClear();
     const sky=vi.spyOn(p.artwork,"lumenSky"),key=vi.spyOn(p.artwork,"lumenKey");
-    const scene=p.settings.visualizer_scenes.lumen={mode:"sketch",direction:"rising"};
+    const scene=p.settings.visualizer_scenes.lumen={...p.settings.visualizer_scenes.lumen,mode:"sketch",direction:"rising"};
     const frame={style:"lumen",settings:p.settings,time:0.25};
     p.render(frame);
     expect(p.artwork.paper).toHaveBeenCalledOnce();
@@ -357,7 +455,7 @@ it("lets audible chords swell the corona, excludes muted bass, and respects a cu
 
 it("grows Lumen bars from the strike, then detaches them at key-up while pedal light fades",()=>{
   const p=player();try{
-    p.settings.visualizer_scenes.lumen={direction:"rising"};
+    p.settings.visualizer_scenes.lumen.direction="rising";
     const key=vi.spyOn(p.artwork,"lumenKey"),lights=vi.spyOn(p.artwork,"lumenLights");
     const strike=vi.spyOn(p.artwork,"strike"),manuscript=vi.spyOn(p.artwork,"manuscript");
     const phrase=notes.map(n=>({...n,start:1,end:1.5}));
@@ -476,7 +574,7 @@ it("runs Lumen's sky only on the theme backdrop and freezes it with reduced moti
 it("uses the theme for scroll direction independently of Lumen key and note overrides",()=>{
   const p=player();try{
     const key=vi.spyOn(p.artwork,"lumenKey"),lights=vi.spyOn(p.artwork,"lumenLights");
-    p.settings.visualizer_scenes={classic:{keyboard:"lumen",notes:"lumen",direction:"rising"},lumen:{keyboard:"ivory",notes:"classic",direction:"rising"}};
+    p.settings.visualizer_scenes={classic:{keyboard:"lumen",notes:"lumen",direction:"rising"},lumen:{keyboard:"ivory",notes:"classic",direction:"rising",animated_hands:false,camera_motion:false}};
     p.settings.visualizer_speed=300;
     p.setup([{...notes[0],start:1,end:1.5}],0.5);p.render();p.note.mockClear();
     p.render({style:"classic",settings:p.settings,time:0.5});
@@ -495,7 +593,7 @@ it("uses the theme for scroll direction independently of Lumen key and note over
 
 it("lets the hand editor pick a detached Lumen bar only inside its visible area",()=>{
   const p=player();try{
-    p.settings.visualizer_scenes.lumen={direction:"rising"};
+    p.settings.visualizer_scenes.lumen.direction="rising";
     p.setup([...notes,{...notes[0],id:"future",start:5,end:6}],2.75,true);
     p.dom.window.dispatchEvent(new p.dom.window.CustomEvent("piano-style-change",{detail:"lumen"}));
     p.document.getElementById("pv-edit-hands")!.click();
@@ -533,5 +631,451 @@ it.each(['classic','sketch','symphony','resonance','supernova','lumen'])('render
     p.render({time:0.65,settings:p.settings,style});
     if (style==="supernova") expect(p.ctx.createImageData).toHaveBeenCalledOnce();
     expect(key).toHaveBeenCalled();
+  }finally{p.close();}
+});
+
+it("retains saved themes and uses Lumen only when the theme is absent",()=>{
+  const p=player();try{
+    for(const value of [undefined,null,""])expect(p.artwork.normalize(value)).toBe("lumen");
+    for(const name of Object.keys(p.artwork.styles))expect(p.artwork.normalize(name)).toBe(name);
+    expect(p.artwork.normalize("watercolor")).toBe("resonance");
+  }finally{p.close();}
+});
+
+it.each(["classic","sketch","symphony","resonance","supernova","lumen"])("separates %s hand, camera and motion preferences",style=>{
+  const p=player();try{
+    const draw=vi.spyOn(p.window.PianoMotion,"draw");
+    const scene=p.settings.visualizer_scenes[style]={};
+    const render=()=>{draw.mockClear();p.render({style,settings:p.settings,time:0.25});};
+    p.setup(notes,0.25,true);p.render();
+    render();
+    expect(draw.mock.calls.length).toBe(style==="lumen"?1:0);
+    expect(p.layout()[60].width>20).toBe(style==="lumen");
+    Object.assign(scene,{animated_hands:true,camera_motion:false});render();
+    expect(draw).toHaveBeenCalledOnce();expect(p.layout()[60].width).toBe(20);
+    Object.assign(scene,{animated_hands:false,camera_motion:true});render();
+    expect(draw).not.toHaveBeenCalled();expect(p.layout()[60].width).toBeGreaterThan(20);
+    Object.assign(scene,{animated_hands:true});render();
+    expect(draw.mock.lastCall![1].hands.map((h:any)=>h.side)).toEqual([-1,1]);
+    const original=draw.mock.lastCall![1];
+    p.document.getElementById("pv-toggle-left")!.click();render();
+    const [left,right]=original.hands;
+    expect(draw.mock.lastCall![1]).toEqual({...original,hands:[{...left,ghosted:true},right]});
+    p.document.getElementById("pv-toggle-right")!.click();render();
+    expect(draw.mock.lastCall![1].hands).toEqual([{...left,ghosted:true},{...right,ghosted:true}]);
+    expect(p.ctx.globalAlpha).toBe(1);
+    p.reduced.matches=true;render();
+    expect(draw).not.toHaveBeenCalled();expect(p.layout()[60].width).toBe(20);
+  }finally{p.close();}
+});
+
+it("waits above the opening notes in a stopped non-Lumen scene and lands on frame zero",()=>{
+  const p=player();try{
+    const draw=vi.spyOn(p.window.PianoMotion,"draw");
+    const presses=()=>draw.mock.lastCall![1].hands.flatMap((h:any)=>h.tips.filter((f:any)=>f.weight===1).map((f:any)=>f.pitch));
+    p.settings.visualizer_scenes.sketch={animated_hands:true};
+    p.setup(notes,0);p.stop();
+    expect(presses()).toEqual([]);
+    expect(p.note.mock.calls.every(c=>!c[8])).toBe(true);
+    p.setup(notes,0);p.render();
+    expect(presses()).toEqual([48,61]);
+    p.stop();p.render({style:"sketch",settings:p.settings,time:0});
+    expect(presses()).toEqual([48,61]);
+  }finally{p.close();}
+});
+
+it("keeps octave labels upright and projects ambient light below the keys",()=>{
+  const p=player();try{
+    const sky=vi.spyOn(p.artwork,"lumenSky");
+    const key=vi.spyOn(p.artwork,"lumenKey");
+    const draw=vi.spyOn(p.window.PianoMotion,"draw");
+    const scene=p.settings.visualizer_scenes.lumen={animated_hands:true,camera_motion:true};
+    Object.assign(p.settings,{hand_left_color:"#113355",hand_right_color:"#ff9955"});
+    p.setup(notes,0.4,true);p.render();
+    const fonts:string[]=[];
+    p.ctx.fillText.mockImplementation((label:string)=>{if(label==="C4")fonts.push(p.ctx.font);});
+    for (const camera of [true,false]){
+      sky.mockClear();key.mockClear();p.ctx.fillText.mockClear();
+      scene.camera_motion=camera;
+      p.render({style:"lumen",settings:p.settings,time:0.4});
+      const frame=draw.mock.lastCall![1];
+      const k=p.layout()[60], x=k.x+k.width/2;
+      const label=p.ctx.fillText.mock.calls.find(([s]:string[])=>s==="C4");
+      expect(label[1]).toBeCloseTo(x+(x-520)*frame.slope*0.855);
+      expect(key.mock.calls.some(args=>Math.abs(args[11])>0)).toBe(camera);
+      expect(sky).toHaveBeenCalledTimes(2);
+      expect(draw.mock.lastCall![5]).toEqual({left:[17,51,85],right:[255,153,85]});
+    }
+    expect(fonts).toHaveLength(2);
+    expect(fonts[0]).toBe(fonts[1]);
+    scene.animated_hands=false;sky.mockClear();
+    p.render({style:"lumen",settings:p.settings,time:0.4});
+    expect(sky).toHaveBeenCalledOnce();
+  }finally{p.close();}
+});
+
+it("crops below the cuffs and aims both sleeves toward one seated player in portrait",()=>{
+  const p=player();try{
+    const draw=vi.spyOn(p.window.PianoMotion,"draw");
+    p.document.querySelector(".pv-stage")!.getBoundingClientRect=()=>({width:720,height:1280} as DOMRect);
+    p.settings.visualizer_scenes.lumen={animated_hands:true,camera_motion:true};
+    p.setup([{...notes[0],midi:36},{...notes[1],midi:88}],0.4,true);
+    p.render();
+    p.render({style:"lumen",settings:p.settings,time:0.4});
+    const [,f,width,rail]=draw.mock.lastCall!;
+    expect(f.hands).toHaveLength(2);
+    expect(rail+(f.height+f.belowKeys)*width/f.span).toBeCloseTo(1280);
+    expect(f.belowKeys/f.size).toBeLessThanOrEqual(4);
+    expect(f.belowKeys/f.size).toBeGreaterThan(3);
+    const [left,right]=f.hands.map((h:any)=>{
+      const c=Math.cos(h.turn),s=Math.sin(h.turn);
+      const wrist=h.center+h.side*f.size*(c*h.wx-s*h.wy);
+      const depth=f.height+f.belowKeys-h.y-f.size*(s*h.wx+c*h.wy);
+      return {wrist,end:wrist-h.side*depth*Math.tan(h.forearm)};
+    });
+    expect(left.end).toBeGreaterThan(left.wrist);
+    expect(right.end).toBeLessThan(right.wrist);
+    expect(right.end-left.end).toBeGreaterThan(4*f.size);
+  }finally{p.close();}
+});
+
+it("batches both hand meshes and restores the original texture size after a 4K export",()=>{
+  const p=player();try{
+    const uploads:number[][]=[];
+    const gl:any=new Proxy({
+      getProgramParameter:()=>true,isContextLost:()=>false,
+      bufferSubData(_target:number,offset:number,vertices:Float32Array){
+        expect(vertices.every(Number.isFinite)).toBe(true);
+        uploads.push([offset,vertices.byteLength,vertices[0]]);
+      }
+    },{get(obj:any,key){return obj[key]??(()=>{});}});
+    p.dom.window.HTMLCanvasElement.prototype.getContext=()=>gl;
+    const {window,document}=p;
+    runInNewContext(readFileSync("public/converter/piano-motion.js","utf8"),
+      {window,document,WebGL2RenderingContext:class {}});
+    const motion=window.PianoMotion,engine=window.testMotion;
+    motion.plan(engine,notes,(n:any)=>n.hand);
+    const pose=motion.view(engine,{left:true,right:true},0.1,16/9,true,true,false);
+    const draw=(w:number)=>{
+      p.ctx.canvas.width=w;
+      motion.draw(p.ctx,pose,960,280,{});
+      return p.ctx.drawImage.mock.lastCall[3];
+    };
+    const first=draw(960);
+    const bytes=engine.skin_size()*4;
+    expect(uploads.map(([offset,size])=>[offset,size])).toEqual([[0,bytes],[bytes,bytes]]);
+    expect(draw(3840)).toBeGreaterThan(first);
+    motion.view(engine,{left:true,right:true},2.5,16/9,true,true,false);
+    expect(draw(960)).toBe(first);
+    expect(uploads.slice(-2)).toEqual(uploads.slice(0,2));
+  }finally{p.close();}
+});
+
+it.each(["left","right"])("leaves skin around the %s thumbnail and hides the underside of a curled pad",side=>{
+  const p=player();try{
+    const motion=p.window.PianoMotion,engine=p.window.testMotion;
+    motion.plan(engine,[{...notes[1],start:2,end:3}],()=>side);
+    const frame=motion.view(engine,{left:true,right:true},0.8,16/9,true,true,false);
+    const nails=()=>{
+      p.ctx.ellipse.mockClear();
+      motion.draw(p.ctx,frame,1040,220,{});
+      // The cuff button also has a small elliptical reflection.
+      return p.ctx.ellipse.mock.calls.filter((args:number[])=>args[2]>0.1).map((args:number[])=>args.slice(2,4));
+    };
+    const [thumb,...fingers]=nails();
+    expect(thumb[0]).toBeGreaterThan(fingers[0][0]);
+    expect(thumb[0]).toBeLessThan(0.22);
+    expect(thumb[1]).toBeGreaterThan(fingers[0][1]);
+    expect(thumb[1]).toBeLessThan(0.34);
+    expect(fingers).toEqual([[0.2016,0.2793],[0.2079,0.2989],[0.1953,0.2842],[0.17325,0.2352]]
+      .map(pair=>pair.map(radius=>expect.closeTo(radius,3))));
+    const fingertip=frame.hands[0].tips[2];
+    for(const axis of ['ax','ay','az'])fingertip[axis]*=-1;
+    expect(nails()).toHaveLength(4);
+  }finally{p.close();}
+});
+
+it("fades each bare wrist in isolation as a muted left hand crosses the right",()=>{
+  const p=player();try{
+    const motion=p.window.PianoMotion,engine=p.window.testMotion;
+    const phrase=[[30,50],[57,50]].flatMap((pitches,start)=>
+      pitches.map((midi,i)=>({...notes[i],midi,start,end:start+0.64})));
+    motion.plan(engine,phrase,(n:any)=>n.hand);
+    const frame=motion.view(engine,{left:false,right:true},1.12,16/9,false,true,false);
+    const layer=Object.create(p.ctx),fades:number[]=[],opacity:number[]=[];
+    p.dom.window.HTMLCanvasElement.prototype.getContext=()=>layer;
+    layer.fillRect=()=>{
+      expect(layer.globalCompositeOperation).toBe("destination-out");
+      expect(layer.fillStyle.addColorStop).toBeTypeOf("function");
+      expect(layer.globalAlpha).toBe(1);
+      fades.push(layer.rotate.mock.lastCall[0]);
+    };
+    p.ctx.canvas.width=3840;p.ctx.canvas.height=2160;
+    p.ctx.drawImage.mockImplementation(()=>opacity.push(p.ctx.globalAlpha));
+    motion.draw(p.ctx,frame,960,280,{},undefined,false);
+    expect(p.ctx.arc).not.toHaveBeenCalled();
+    expect(p.ctx.fillRect).not.toHaveBeenCalled();
+    expect(fades).toEqual(frame.hands.slice().reverse().map((h:any)=>h.arm-h.turn));
+    expect(opacity).toEqual([1,0.2]);
+    for(const [,,,w,h,,,dw,dh] of p.ctx.drawImage.mock.calls){
+      expect(w).toBe(dw*4);expect(h).toBe(dh*4);
+      expect(w).toBeLessThan(1200);expect(h).toBeLessThan(1200);
+    }
+    motion.draw(p.ctx,frame,960,280,{});
+    expect(p.ctx.arc).toHaveBeenCalled();
+  }finally{p.close();}
+});
+
+it.each([true,false])("reflects the active key color and composites a muted hand at output resolution (clothing=%s)",showClothing=>{
+  const p=player();try{
+    const motion=p.window.PianoMotion,engine=p.window.testMotion;
+    motion.plan(engine,[notes[1]],()=>"right");
+    const pose=motion.view(engine,{left:true,right:true},0.1,16/9,false,true,false);
+    const stops=vi.fn();
+    p.ctx.createRadialGradient=()=>({addColorStop:stops});
+    p.ctx.canvas.width=3840;p.ctx.canvas.height=2160;
+    const draw=()=>motion.draw(p.ctx,pose,960,280,{61:{col:[30,90,210],alpha:1,velocity:0.8}},undefined,showClothing);
+    draw();
+    expect(stops).toHaveBeenCalledWith(expect.any(Number),"rgb(30,90,210)");
+    stops.mockClear();pose.hands[0].ghosted=true;draw();
+    expect(stops).not.toHaveBeenCalledWith(expect.any(Number),"rgb(30,90,210)");
+    const [, , ,w,h, , ,dw,dh]=p.ctx.drawImage.mock.lastCall;
+    expect(w).toBe(dw*4);expect(h).toBe(dh*4);
+    expect(w).toBeLessThan(p.ctx.canvas.width);
+    expect(p.ctx.globalAlpha).toBe(1);
+  }finally{p.close();}
+});
+
+it.each([60,64])("keeps a held bass lit through a move to %i and maintains contact when reachable",pitch=>{
+  const p=player();try{
+    const phrase=[notes[0],{...notes[0],id:"next",start:1,midi:pitch},
+      {...notes[0],id:"inner",start:1.25,end:1.5,releaseEnd:1.5,midi:pitch-5}];
+    const draw=vi.spyOn(p.window.PianoMotion,"draw");
+    const lights=vi.spyOn(p.artwork,"lumenLights");
+    p.settings.visualizer_scenes.lumen={};
+    p.setup(phrase,0,true);p.render();
+    const contacts=(time:number)=>{
+      p.render({style:"lumen",settings:p.settings,time});
+      return draw.mock.lastCall![1].hands[0].tips.filter((tip:any)=>tip.weight>0.99).map((tip:any)=>tip.pitch).sort();
+    };
+    const held=pitch===60?[48]:[];
+    expect(contacts(0.1)).toEqual([48]);
+    expect(contacts(0.95)).toEqual(held);
+    expect(contacts(1.04)).toEqual([...held,pitch]);
+    expect(Object.keys(lights.mock.lastCall![4].keys)).toEqual(["48",String(pitch)]);
+    expect(contacts(1.3)).toEqual([...held,pitch-5,pitch]);
+    expect(contacts(1.9)).toEqual([...held,pitch]);
+  }finally{p.close();}
+});
+
+it("shows a short leap contact once when it falls between export frames",()=>{
+  const p=player();try{
+    const motion=p.window.PianoMotion,engine=p.window.testMotion;
+    const voice=[48,72].map((midi,i)=>({...notes[1],midi,start:0.007+0.08*i,end:1}));
+    motion.plan(engine,voice,()=>"right");
+    const pressed=(t:number,fps:number)=>motion.view(engine,{left:true,right:true},t,16/9,false,true,false,1/fps)
+      .hands[0].tips.some((tip:any)=>tip.pitch===48 && tip.weight===1);
+    expect(pressed(1/30,30)).toBe(true);
+    expect(pressed(2/30,30)).toBe(false);
+    expect(pressed(1/60,60)).toBe(true);
+    expect(pressed(2/60,60)).toBe(false);
+  }finally{p.close();}
+});
+
+it("shares a frame between nearby fingers and separates incompatible taps at low fps",()=>{
+  const p=player();try{
+    const motion=p.window.PianoMotion,engine=p.window.testMotion;
+    const play=(pitches:number[],gap:number)=>motion.plan(engine,pitches.map((midi,i)=>
+      ({...notes[1],midi,start:1.004+i*gap,end:1.4})),()=>"left");
+    const contact=(t:number,fps:number)=>motion.view(engine,{left:true,right:true},t,16/9,false,true,false,1/fps)
+      .hands[0].tips.filter((p:any)=>p.weight===1).map((p:any)=>p.pitch).sort();
+    play([70,67],0.028);
+    expect(contact(1+1/30,30)).toEqual([67,70]);
+    play([66,82],0.030);
+    expect(contact(1,24)).toEqual([66]);
+    expect(contact(1+1/24,24)).toEqual([82]);
+    expect(contact(1,60)).toEqual([]);
+  }finally{p.close();}
+});
+
+it("keeps the shared hand assignment through rapid leaps and ignores non-piano parts",()=>{
+  const p=player();try{
+    const motion=p.window.PianoMotion, engine=p.window.testMotion;
+    const voice=[60,84,60].map((midi,i)=>({...notes[1],start:0.15*i,end:0.15*i+0.08,midi}));
+    const other=[48,51,55,57].map(midi=>({...notes[1],midi,piano:false,start:0.15}));
+    const at=(t:number)=>motion.view(engine,{left:true,right:true},t,16/9,true,true,false).hands
+      .flatMap((h:any)=>h.tips.filter((tip:any)=>tip.weight===1).map((tip:any)=>[h.side,tip.pitch]));
+    motion.plan(engine,[voice[0],...other,voice[1],voice[2]],()=>"right");
+    expect(at(0)).toEqual([[1,60]]);
+    expect(at(0.15)).toEqual([[1,84]]);
+    expect(at(0.30)).toEqual([[1,60]]);
+    motion.plan(engine,voice,(n:any)=>n.midi===60?"left":"right");
+    expect(at(0)).toEqual([[-1,60]]);
+    expect(at(0.15)).toEqual([[1,84]]);
+    expect(at(0.30)).toEqual([[-1,60]]);
+    motion.plan(engine,other,()=>"right");
+    expect(at(0.15)).toEqual([]);
+  }finally{p.close();}
+});
+
+it("keeps unmatched keys lit without assigning them to a hand, then restores a corrected split everywhere",()=>{
+  const p=player();try{
+    const voice=[60,64].map((midi,i)=>({...notes[i],midi,channel:0,ticks:0,durationTicks:480}));
+    const frame={style:"lumen",settings:p.settings,time:0.1};
+    p.settings.visualizer_scenes.lumen={animated_hands:true,camera_motion:true,sheet:true};
+    const draw=vi.spyOn(p.window.PianoMotion,"draw"),staff=vi.spyOn(p.artwork,"staff");
+    const render=(assignments:unknown[])=>{
+      p.window.testPlayer.applyHands({notes:assignments});p.render(frame);
+      const [,view,,,keys]=draw.mock.lastCall!;
+      return {sides:view.hands.map((h:any)=>h.side),keys:Object.keys(keys),span:view.span,
+        lanes:staff.mock.lastCall![4].map((lane:any[])=>lane.map(chord=>chord.hand))};
+    };
+    p.setup(voice,0.1,true);p.render();
+    const right=["1:1",0,60,0,480,"right"],left=["2:5",0,64,0,480,"left"];
+    const partial=render([right]);
+    expect(partial).toMatchObject({sides:[1],keys:["60","64"],lanes:[["right",undefined],[]]});
+    p.document.getElementById("pv-toggle-right")!.click();
+    expect(render([])).toMatchObject({sides:[],keys:["60","64"],span:partial.span});
+    const [,empty,width,rail]=draw.mock.lastCall!;
+    expect(rail+empty.height*width/empty.span).toBeCloseTo(500);
+    expect(render([right,left])).toMatchObject({sides:[-1,1],keys:["64"],lanes:[["right"],["left"]]});
+    expect(draw.mock.lastCall![4][64].col).toEqual([56,189,248]);
+    const [low,high]=draw.mock.lastCall![1].hands;
+    expect(low.tips.some((f:any)=>f.pitch===64&&f.weight===1)).toBe(true);
+    expect(high.ghosted).toBe(true);
+  }finally{p.close();}
+});
+
+it("expresses channel dynamics independently while keeping camera, velocity and key times intact",()=>{
+  const p=player();try{
+    const motion=p.window.PianoMotion,engine=p.window.testMotion;
+    const phrase=[0,1].flatMap(start=>notes.map((n,channel)=>Object.freeze({...n,channel,start,end:start+0.45})));
+    const sample=(controls:object[])=>{
+      motion.plan(engine,phrase,(n:any)=>n.hand,controls);
+      const at=(t:number)=>motion.view(engine,{left:true,right:true},t,16/9,true,true,false);
+      const {center,span,hands}=at(0.91);
+      const strikes=at(1).hands.flatMap((h:any)=>h.tips.filter((f:any)=>f.weight===1).map((f:any)=>f.pitch));
+      return {center,span,strikes,lift:hands.map((h:any)=>h.lift)};
+    };
+    const normal=sample([]);
+    expect(normal.strikes).toEqual([48,61]);
+    expect(sample([{time:0,ch:1,cc:7,value:46}])).toEqual(normal);
+    expect(sample([{time:0.7,ch:1,cc:67,value:127},{time:1,ch:1,cc:67,value:0}])).toEqual(normal);
+    for(const [cc,value] of [[7,32],[11,0],[67,127]]){
+      const soft=sample([{time:1,ch:1,cc,value}]);
+      expect(soft.lift[1]).toBeLessThan(normal.lift[1]);
+      expect({...soft,lift:[soft.lift[0],normal.lift[1]]}).toEqual(normal);
+    }
+  }finally{p.close();}
+});
+
+it("lands consecutive wide octave jumps with the assigned hand on the first visible frame",()=>{
+  const p=player();try{
+    const motion=p.window.PianoMotion,engine=p.window.testMotion;
+    const chords=[36,84,36,84].map((root,i)=>({start:0.007+i*0.1065,pitches:[root,root+12]}));
+    const voice=chords.flatMap(({start,pitches})=>pitches.map(midi=>({...notes[1],midi,start,end:start+0.08})));
+    for(const hand of ["left","right"]){
+      motion.plan(engine,voice,()=>hand);
+      for(const {start} of chords.slice(0,-1)){
+        const flight=motion.view(engine,{left:true,right:true},start+0.061,16/9,true,true,false);
+        expect(flight.hands[0].tips.every((tip:any)=>tip.z>0.51)).toBe(true);
+      }
+      for(const fps of [30,60,120])for(const {start,pitches} of chords){
+        const time=Math.ceil(start*fps)/fps;
+        const frame=motion.view(engine,{left:true,right:true},time,16/9,true,true,false,1/fps);
+        expect(frame.hands).toHaveLength(1);
+        const h=frame.hands[0];
+        expect(h.side).toBe(hand==="left"?-1:1);
+        expect(h.tips.filter((p:any)=>p.weight>0.5).map((p:any)=>p.pitch).sort()).toEqual(pitches);
+      }
+    }
+  }finally{p.close();}
+});
+
+it("paints the crossing arm last in either direction, including after a backward seek",()=>{
+  const p=player();try{
+    const motion=p.window.PianoMotion,engine=p.window.testMotion;
+    const phrase=[[30,50],[57,50],[60,57],[62,89],[62,52]].flatMap((pitches,start)=>
+      pitches.map((midi,i)=>({...notes[i],midi,start,end:start+0.64})));
+    motion.plan(engine,phrase,(n:any)=>n.hand);
+    const order=(t:number)=>{
+      const frame=motion.view(engine,{left:true,right:true},t,16/9,true,true,false);
+      expect(frame.hands.map((h:any)=>h.side)).toEqual([-1,1]);
+      p.ctx.scale.mockClear();
+      motion.draw(p.ctx,frame,1040,240,{});
+      return p.ctx.scale.mock.calls.filter(([x,y]:number[])=>Math.abs(x)>1&&Math.abs(x)===y)
+        .map(([x]:number[])=>Math.sign(x));
+    };
+    expect(order(1.12)).toEqual([1,-1]);
+    expect(order(4.12)).toEqual([-1,1]);
+    expect(order(1.12)).toEqual([1,-1]);
+  }finally{p.close();}
+});
+
+it("restores imported parts and keeps the same hand through preview and export",()=>{
+  const p=player();try{
+    const voice=[60,84,60].map((midi,i)=>({...notes[1],id:String(i),midi,
+      start:0.15*i,end:0.15*i+0.08,channel:0,ticks:i*120,durationTicks:64}));
+    const assignments=voice.map(n=>["1:"+n.id,n.channel,n.midi,n.ticks,n.ticks+n.durationTicks,"right"]);
+    p.settings.visualizer_scenes.sketch={animated_hands:true};
+    p.settings.visualizer_scenes.lumen={};
+    const draw=vi.spyOn(p.window.PianoMotion,"draw");
+    p.setup(voice,0.01,true);
+    const assign=(source_hands:boolean)=>p.window.testPlayer.applyHands({notes:assignments,source_hands});
+    const label=()=>p.document.getElementById("pv-assign-auto")!.textContent;
+    const side=()=>draw.mock.lastCall![1].hands.find((h:any)=>h.tips.some((p:any)=>p.weight===1))?.side;
+    assign(true);
+    expect(label()).toBe("Use original");
+    p.render();expect(side()).toBe(1);
+    p.render({style:"lumen",settings:p.settings,time:0.30});expect(side()).toBe(1);
+    assign(false);
+    expect(label()).toBe("Use estimate");
+    p.render({style:"lumen",settings:p.settings,time:0.30});expect(side()).toBe(1);
+  }finally{p.close();}
+});
+
+it("plans playable fingerings, keeps key-up independent of sustain and reproduces crossings after seeking",()=>{
+  const p=player();try{
+    const motion=p.window.PianoMotion;
+    const phrase=[...notes,...notes.map((n,i)=>({...n,id:"jump"+i,midi:i?52:68,start:2,end:2.3}))];
+    const engine=p.window.testMotion;
+    motion.plan(engine,phrase,(n:any)=>n.hand);
+    const sample=(t:number)=>motion.view(engine,{left:true,right:true},t,9/16,true,true,false);
+    const crossing=sample(2.15);
+    expect(crossing.hands[1].center).toBeLessThan(crossing.hands[0].center);
+    expect(sample(1.89).hands[1].lift).toBeGreaterThan(0);
+    expect(sample(3.1).hands[0].rest).toBe(1);
+    expect(sample(2.15)).toEqual(crossing);
+    const chord=[48,50,52,53,55,57,83].map((midi,i)=>({...notes[0],id:String(i),midi}));
+    motion.plan(engine,chord,()=>"left");
+    const pressed=sample(0.15).hands[0].tips.filter((tip:any)=>tip.weight===1);
+    expect(pressed.length).toBeGreaterThanOrEqual(3);
+    expect(pressed.length).toBeLessThanOrEqual(5);
+    p.setup(chord,0.15,true);p.render();
+    const lights=vi.spyOn(p.artwork,"lumenLights");
+    p.settings.visualizer_scenes.lumen={};
+    p.render({style:"lumen",settings:p.settings,time:0.15});
+    expect(Object.keys(lights.mock.lastCall![4].keys)).toHaveLength(chord.length);
+    for(const n of chord){
+      const kl=p.layout()[n.midi];
+      expect(kl.x).toBeGreaterThanOrEqual(0);
+      expect(kl.x+kl.width).toBeLessThanOrEqual(1040);
+    }
+  }finally{p.close();}
+});
+
+it.each(["symphony","supernova"])("renders %s notes at output resolution when zoomed or exporting",style=>{
+  const p=player();try{
+    const draw=(width:number,height:number)=>p.artwork.note(p.ctx,style,0,0,width,height,[50,120,240],0.8,false);
+    p.ctx.getTransform.mockReturnValue({a:1,d:1});
+    draw(16,48);draw(16,48);
+    expect(p.ctx.drawImage.mock.calls[0][0]).toBe(p.ctx.drawImage.mock.calls[1][0]);
+    p.ctx.drawImage.mockClear();p.ctx.fill.mockClear();
+    draw(74,128);
+    draw(16,900);
+    p.ctx.getTransform.mockReturnValue({a:3,d:3});
+    draw(16,48);
+    expect(p.ctx.drawImage).not.toHaveBeenCalled();
+    expect(p.ctx.fill.mock.calls.length).toBeGreaterThanOrEqual(3);
   }finally{p.close();}
 });

@@ -2,6 +2,7 @@ import {useEffect,useLayoutEffect,useMemo,useRef,useState} from "react";
 import type {ReactNode} from "react";
 import {GraphicalMeasure,OpenSheetMusicDisplay,PointF2D} from "opensheetmusicdisplay";
 import {Midi} from "@tonejs/midi";
+import {parseMidi,writeMidi} from "midi-file";
 import {convertFileSrc,invoke} from "@tauri-apps/api/core";
 import {emit,listen} from "@tauri-apps/api/event";
 import * as api from "./backend";
@@ -286,6 +287,7 @@ export default function PianoSheet({content,revision,busy,active=true,onGenerate
   const sendVisibility=()=>send({type:"converter-visibility",visible:requestRef.current.active&&!requestRef.current.busy&&windowVisible.current&&!document.hidden});
   function loadPlayer(){
     const current=requestRef.current;
+    if(frame.current?.contentWindow)Object.assign(frame.current.contentWindow,{parseMidi,writeMidi});
     send({type:"converter-visualize",filename:current.content.midi_filename,revision:current.revision,
       midiBase64:current.content.midi_base64,hands:current.content.hands,settings:settings.current,assetRoot:convertFileSrc("/","converter")});
     sendVisibility();

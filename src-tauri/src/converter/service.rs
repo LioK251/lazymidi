@@ -520,6 +520,7 @@ mod tests {
             .request("POST", "/api/piano-hands", edit.clone())
             .unwrap();
         assert_eq!(saved["notes"][0][5], "left");
+        assert_eq!(saved["source_hands"], false);
         assert_eq!(saved["revision"], 1);
         assert!(service.request("POST", "/api/piano-hands", edit).is_err());
         service.shutdown();
@@ -539,6 +540,7 @@ mod tests {
         assert_eq!(score["rhythm"], "readable");
         assert_eq!(score["hands"]["revision"], 1);
         assert_eq!(score["hands"]["notes"], saved["notes"]);
+        assert_eq!(score["hands"]["source_hands"], saved["source_hands"]);
         let mut changed = service
             .request(
                 "POST",
@@ -555,6 +557,19 @@ mod tests {
         assert_eq!(state.split, 64);
         assert_eq!(state.overrides.len(), 1);
         drop(lib);
+        let download = service
+            .request(
+                "POST",
+                "/api/piano-hands",
+                json!({"midi_filename":"new_lazymidi.mid","split_midi":true,"hash":saved["hash"]}),
+            )
+            .unwrap();
+        assert_eq!(
+            base64::engine::general_purpose::STANDARD
+                .decode(download["midi_base64"].as_str().unwrap())
+                .unwrap(),
+            lazymidi_core::piano_sheet::split_midi(MIDI, &state).unwrap()
+        );
         assert!(score["musicxml"]
             .as_str()
             .unwrap()

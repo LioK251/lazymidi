@@ -5,12 +5,26 @@ button{cursor:pointer}
 button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent)!important;outline-offset:2px;box-shadow:none!important}
 .hidden{display:none!important}
 #piano-visualizer-modal{height:100vh}
-#piano-visualizer-content{width:100%!important;max-width:none!important;height:100vh!important;max-height:none!important;border:0;display:flex;flex-direction:column}
+#piano-visualizer-content{width:100%!important;max-width:none!important;height:100vh!important;max-height:none!important;border:0;display:flex;flex-direction:column;transition:none}
 #pv-hand-editor{padding:8px}
 #pv-hand-editor[hidden]{display:none}
-#pv-tools-status{margin:5px 8px;color:#c9c9c9;font-size:12px}
+#pv-tools-status{margin:0;padding:5px 8px;color:#c9c9c9;font-size:12px}
 #pv-tools-status:empty,.pv-status:empty{display:none}
-.pv-stage{flex:1;min-height:120px}
+.pv-stage{flex:1;min-height:120px;container-type:size;display:flex;align-items:center;justify-content:center;background:#090909}
+.pv-stage canvas{flex:none;width:auto;height:auto;max-width:100%;max-height:100%}
+#pv-video{padding:12px 16px;border-top:1px solid var(--border);max-height:44vh;overflow:auto}
+.pv-video-row:not([hidden]){display:flex;gap:10px;align-items:end;flex-wrap:wrap}
+.pv-video-row label{display:grid;gap:5px;flex:1 1 110px;font-size:12px;color:var(--muted)}
+.pv-video-row input,.pv-video-row select,.pv-video-row button{box-sizing:border-box;min-width:0;height:32px;color:var(--text);font-size:13px}
+.pv-video-row input,.pv-video-row select{width:100%}
+.pv-video-row button{padding-inline:15px}
+.pv-video-row button:hover,.pv-video-row select:hover,.pv-video-row input:hover{background:var(--control-hover);border-color:var(--control-hover-border)}
+.pv-video-row button[aria-expanded=true],#pv-render-video[aria-expanded=true]{background:var(--control-pressed)!important;border-color:var(--control-pressed-border)!important}
+#pv-video-start{background:#eee;color:#131313;border-color:transparent}
+#pv-video-start:hover{background:white}
+#pv-video-options{margin-top:10px}
+#pv-video-options label:last-child{flex-grow:1.5}
+#pv-video-summary{display:block;margin-top:10px;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
 .pv-controls{background:var(--panel)!important;border-top:1px solid var(--border);gap:8px;padding:8px;min-height:0}
 .pv-controls button,.pv-controls select,#pv-hand-editor button,#pv-hand-editor select{
   font:inherit!important;border:1px solid var(--border)!important;background:var(--panel)!important;color:var(--text)!important;
@@ -30,6 +44,12 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 #pv-assign-left,#pv-assign-right{width:98px}
 .pv-soundfont-controls select{max-width:180px;min-width:100px}
 :root:not(.score-transport) .pv-soundfont-controls select{max-width:144px;text-overflow:ellipsis}
+@media (max-width:930px){
+  :root:not(.score-transport) .pv-soundfont-controls select{max-width:116px}
+  .pv-controls{gap:6px}
+  .pv-volume-slider{width:60px}
+  #pv-edit-hands{width:88px}
+}
 .pv-volume-group{gap:6px}
 .pv-volume-icon{display:flex;align-items:center;justify-content:center;width:32px;padding:0!important;color:#aaa}
 .pv-loading-overlay{background:rgba(19,19,19,.95)}

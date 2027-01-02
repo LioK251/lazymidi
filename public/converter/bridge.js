@@ -77,6 +77,11 @@ window.saveSheetsSettings = async value => {
   if('visualizer_soundfont' in changed)soundFontChannel?.postMessage(changed.visualizer_soundfont);
 };
 window.showAlert = message => alert(message);
+window.addEventListener('keydown',event=>{
+  if(event.key==='Escape'&&document.getElementById('pv-appearance')?.getAttribute('aria-expanded')==='true'){
+    parent.postMessage({type:'converter-close-appearance'},location.origin);
+  }
+});
 window.addEventListener('message',event=>{
   if(event.source!==parent || event.origin!==location.origin) return;
   const message=event.data;
@@ -104,7 +109,12 @@ window.addEventListener('message',event=>{
     window.dispatchEvent(new CustomEvent('piano-style-change',{detail:settings.visualizer_style}));
   }
   if(message?.type==='converter-import-complete')window.dispatchEvent(new CustomEvent('piano-import-complete',{detail:message.filename&&window.resolvePianoSoundFont('/soundfonts/'+encodeURIComponent(message.filename))}));
-  if(message?.type==='converter-appearance-closed')document.getElementById('pv-appearance')?.focus();
+  if(message?.type==='converter-appearance-opened'||message?.type==='converter-appearance-closed'){
+    const button=document.getElementById('pv-appearance');
+    const open=message.type==='converter-appearance-opened';
+    button?.setAttribute('aria-expanded',String(open));
+    if(!open&&!message.quiet)button?.focus();
+  }
   if(message?.type==='converter-visualize') {
     const revision=++visualizeRevision;
     playbackRevision=message.revision;

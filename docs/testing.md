@@ -1,5 +1,32 @@
 # Verification and release qualification
 
+## 0.3.1 hand detection and animation on Windows
+
+Split-hand exports of nine piano pieces preserved all 17,796 notes, including
+pitch, velocity, channel and start and end ticks, plus 2,181 controller and
+metadata events. The original files kept their hashes. Across 1,007 MIDI
+files, all 373,096 note identities survived. The analyzer matched the expected
+hands in 576 octave phrases and kept the sustained voice on the intended hand
+in 972 exercises. Unlabelled MIDI can have several playable interpretations.
+
+We sampled portrait and landscape playback with a fixed and moving camera at
+24, 30, 60 and 120 fps. Every note had visible fingertip contact. At 60 and
+120 fps the finger reached the key during the note. At 24 and 30 fps, six
+note and frame-rate combinations needed an adjacent frame for contact.
+Rolling a wide chord visually leaves audio and MIDI timing unchanged.
+
+All 344 frontend tests passed. The Rust workspace passed 318 tests with 10
+ignored. The core suite without default features passed 154 with 3 ignored.
+Formatting, strict Clippy, TypeScript and a clean production build passed.
+
+The Windows x64 test app, extracted portable ZIP and extracted NSIS payload
+each passed ten launches on an isolated desktop with temporary data and
+musical output off. Each run exercised the packaged frontend, floating
+windows, Converter and Piano. The 20 portable files and 16 extension files
+matched the build and source. We verified the installer checksum, all 19
+resources and the app payload, including its Tauri bundle marker. This run
+did not cover interactive installation, physical MIDI devices, macOS or Linux.
+
 ## 0.3.0 visualizer on Windows
 
 Headless Chromium rendered all 36 theme and background combinations with

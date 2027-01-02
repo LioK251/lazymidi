@@ -1,5 +1,6 @@
 use super::library::{linked, msg, read_store, store_json, Library, Result};
-use lazymidi_core::piano_sheet::{analyze, HandSettings};
+use base64::{engine::general_purpose::STANDARD, Engine as _};
+use lazymidi_core::piano_sheet::{analyze_with_source, split_midi, HandSettings};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{collections::HashSet, fs, path::PathBuf};
@@ -56,13 +57,20 @@ impl Library {
         if body.get("hash").is_some_and(|h| h != &hash) {
             return Err("The MIDI file changed. Reopen it.".into());
         }
+        if body["split_midi"] == true {
+            if body.get("overrides").is_some() {
+                return Err("Save hand corrections before exporting.".into());
+            }
+            let midi = split_midi(bytes, &prefs)?;
+            return Ok(json!({"midi_base64": STANDARD.encode(midi)}));
+        }
         if let Some(overrides) = body.get("overrides") {
             if body["hash"] != hash || body["revision"].as_u64() != Some(prefs.revision) {
                 return Err("Hand assignments changed. Reopen the MIDI to refresh.".into());
             }
             prefs.overrides = serde_json::from_value(overrides.clone()).map_err(msg)?;
         }
-        let notes = analyze(bytes, &prefs)?;
+        let (notes, source_hands) = analyze_with_source(bytes, &prefs)?;
         if body.get("overrides").is_some() {
             let ids: HashSet<_> = notes
                 .as_array()
@@ -75,6 +83,8 @@ impl Library {
             }
             self.save_hands(&hash, &mut prefs)?;
         }
-        Ok(json!({"hash":hash,"revision":prefs.revision,"notes":notes,"overrides":prefs.overrides}))
+        Ok(
+            json!({"hash":hash,"revision":prefs.revision,"notes":notes,"source_hands":source_hands,"overrides":prefs.overrides}),
+        )
     }
 }

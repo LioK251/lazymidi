@@ -16,7 +16,7 @@
       <!-- Seek bar -->
       <input type="range" id="pv-seek" class="pv-seek-bar" aria-label="Playback position" min="0" max="100" value="0" step="any">
         <div id="pv-hand-editor" hidden>
-          <p>Pause and click a note, or select a note near the playhead. Crossings may need correction. Corrections are saved locally for this MIDI and used in the score, playback and split export.</p>
+          <p>Pause and click a note, or select one near the playhead. Changes are saved locally for this MIDI and apply to the score, playback and split export.</p>
           <div class="pv-tool-row">
             <label>Note <select id="pv-note-select" aria-label="Note to assign"></select></label>
             <button id="pv-assign-left" type="button">Assign left</button>
@@ -26,6 +26,32 @@
             <button id="pv-export-hands" type="button">Export split-hand MIDI</button>
           </div>
         </div>
+      <form id="pv-video" aria-label="Render video" hidden>
+        <div class="pv-video-row">
+          <label>Framing<select id="pv-video-framing">
+            <option value="window">Match window</option><option value="landscape">Landscape · 16:9</option>
+            <option value="portrait">Portrait · 9:16</option><option value="square">Square · 1:1</option>
+          </select></label>
+          <label>Quality<select id="pv-video-preset">
+            <option value="fast">Fast · 1080p 30</option><option value="high" selected>High · 1080p 60</option>
+            <option value="ultra">Ultra · 4K 60</option><option value="custom">Custom</option>
+          </select></label>
+          <label>Format<select id="pv-video-format"><option value="mp4">MP4</option><option value="webm">WebM</option></select></label>
+          <button type="button" id="pv-video-advanced" aria-expanded="false" aria-controls="pv-video-options">Advanced</button>
+          <button type="button" id="pv-video-close">Close</button>
+          <button type="submit" id="pv-video-start">Start render</button>
+        </div>
+        <div class="pv-video-row" id="pv-video-options" hidden>
+          <label>Width (px)<input id="pv-video-width" type="number" required min="2" max="3840" step="2" title="Height follows framing"></label>
+          <label>Height (px)<input id="pv-video-height" type="number" required min="2" max="3840" step="2" title="Width follows framing"></label>
+          <label>Frame rate (fps)<input id="pv-video-fps" type="number" required min="1" max="120"></label>
+          <label>Bitrate (Mbps)<input id="pv-video-bitrate" type="number" required min="1" max="150" step="0.1"></label>
+          <label>Hardware acceleration<select id="pv-video-hardware">
+            <option value="no-preference">Automatic</option><option value="prefer-hardware">Prefer hardware</option><option value="prefer-software">Prefer software</option>
+          </select></label>
+        </div>
+        <output id="pv-video-summary"></output>
+      </form>
       <p id="pv-tools-status" class="pv-status" role="status" aria-live="polite"></p>
       <!-- Controls -->
       <div class="pv-controls">
@@ -45,11 +71,11 @@
           <button id="pv-toggle-left" type="button" aria-pressed="true">Left</button>
           <button id="pv-toggle-right" type="button" aria-pressed="true">Right</button>
           <button id="pv-edit-hands" type="button" aria-pressed="false" title="Correct individual note assignments">Edit hands</button>
-          <button id="pv-render-video" type="button" title="Export the visualization and sound from the beginning">Render video</button>
+          <button id="pv-render-video" type="button" aria-expanded="false" aria-controls="pv-video" title="Export the visualization and sound from the beginning">Render video</button>
         </div>
         <button id="pv-appearance" type="button" aria-haspopup="dialog">Appearance</button>
       </div>
     </div>
   </div>
 
-<script src="bridge.js"></script><script src="piano-styles.js"></script><script src="piano-enhancements.js"></script><script src="file-names.js"></script><script src="midi-downloads.js"></script><script src="piano-visualizer.js"></script></body></html>
+<script src="bridge.js"></script><script src="piano-styles.js"></script><script src="piano-enhancements.js"></script><script src="file-names.js"></script><script src="midi-downloads.js"></script><script src="piano-motion.js"></script><script src="piano-visualizer.js"></script></body></html>

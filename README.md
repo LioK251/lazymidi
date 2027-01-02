@@ -11,7 +11,7 @@
 
 ## Download
 
-[**Download the latest release**](https://github.com/LioK251/lazymidi/releases/latest) · [0.3.0 release notes](docs/releases/0.3.0.md)
+[**Download the latest release**](https://github.com/LioK251/lazymidi/releases/latest) · [0.3.1 release notes](docs/releases/0.3.1.md)
 
 | Platform | Packages |
 | --- | --- |
@@ -29,7 +29,7 @@ Windows builds are unsigned, and macOS builds use ad-hoc signing. The macOS pack
 | **Play virtual piano** | Choose **MIDI Controller** or **Analog Keyboard** in **Play**. Select the **Visual Pianos · 88 keys** profile and enable **MIDI → QWERTY**. |
 | **Convert audio to MIDI** | Enable **Convert Tab** in **Settings → Modules** and choose **Apply Settings**. For local audio or video, choose **Convert → Local file → Set up audio conversion** once. For YouTube, TikTok or Discord attachments, choose **Convert → Media link → Set up media links**. You can run setup before pasting a link. |
 | **Read or export a sheet** | Open **Library → Import MIDI**, or choose an existing song. **Sheet** opens game keys with PNG export. The floating viewer’s **Piano** view adds staff notation with playback, MusicXML export and printing to PDF. These features work as soon as Converter is enabled. |
-| **Make a piano-roll video** | Open a Library preview, adjust **Appearance**, and choose **Render video**. Select MP4 or WebM under **Appearance → Export**. Add an `.sf2` piano from the **SoundFont** dropdown. |
+| **Make a piano-roll video** | Open a Library preview and adjust **Appearance**. In **Render video**, choose framing, quality and MP4 or WebM, then **Start render**. Add an `.sf2` piano from the **SoundFont** dropdown. |
 | **Queue conversions from Chromium** | Load the unpacked extension and keep Converter running. Send YouTube, TikTok or Discord media and follow each job in the popup. Downloadable MuseScore MIDI imports work as soon as Converter is enabled. [Extension setup](extension/README.md) |
 
 The optional **Transposer** sends a transpose sequence to the game. Assign the game’s Up/Down keys and open the floating monitor to use it. The monitor starts automatically when both keys are assigned. Start at 0 or enable in-game detection to verify each change. [Transposer setup](docs/optional-modules.md)
@@ -51,15 +51,17 @@ Open **Convert → Library** and choose **Sheet**. If the sheet opens in the pre
 
 ### Practice one hand
 
-Use **Left** or **Right** to mute a hand. To correct a note, open the song preview in **Library**, choose **Edit hands**, then click the note or select it near the playhead. Choose **Assign left**, **Assign right** or **Use estimate**. The score, playback, Visualizer and video exports share your corrections.
+Use **Left** or **Right** to mute a hand. To correct a note, open the song preview in **Library**, choose **Edit hands**, then click the note or select it near the playhead. Choose **Assign left** or **Assign right**. To undo the correction, choose **Use original** or **Use estimate**. The score, playback, Visualizer and exports share your corrections.
 
 Choose **Edit hands → Export split-hand MIDI** to save a copy with separate hand tracks. **Library → Export** saves the original MIDI.
 
 ### Customize the visualizer
 
-Open a song preview in **Library** and choose **Appearance**. Select **Lumen** for pearl keys and glass notes. Notes fall by default. Choose **Note direction → Rising** to watch them grow from the keys during playback.
+Open a song preview in **Library** and choose **Appearance**. Lumen is the default for new profiles and keeps your hand or track colors. Saved themes stay selected. Use **Themes** to switch **Animated hands** and **Camera movement** independently. Both start on in Lumen and off in other themes. Turn off **Show clothing** to see only the hands. Each theme remembers your choices.
 
-Under **Background & Sheet Music → Background type**, pick any of the six piano styles. For example, choose **Supernova** to put its eclipse behind Lumen’s keyboard. Playback and rendered videos use the same combination. [Visualizer guide](docs/optional-modules.md#visualizer-and-browser-extension)
+Appearance changes save automatically. If playback stutters, enable **Keys & notes → Performance mode**. It lowers the preview resolution and keeps the quality you select in **Render video**.
+
+Lumen notes fall by default. In **Keys & notes**, choose **Note direction → Rising** to watch notes grow from the keys. Under **Background → Background type**, pick any of the six piano styles. For example, **Supernova** puts its eclipse behind Lumen’s keyboard. [Visualizer guide](docs/optional-modules.md#visualizer-and-browser-extension)
 
 ### Resume a manual transpose
 
@@ -111,11 +113,14 @@ Destination routes belong to the active profile; project files store notes, gate
 Use Node.js 24 (the version used in CI) and stable Rust **1.91+**. Install the prerequisites for your platform before starting the desktop app. [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
 
 ```sh
+rustup target add wasm32-unknown-unknown
 npm ci --ignore-scripts
 npm run desktop
 ```
 
-Frontend-only preview: `npm run dev` at `http://127.0.0.1:1420`. It never accesses native MIDI/SDK/keyboard output and clearly labels itself as a browser preview.
+The development server, frontend tests and production build compile the Rust piano motion code to WebAssembly. After editing `crates/piano-motion`, run `node scripts/build-piano-motion.mjs` to refresh the module in a running development server.
+
+For a browser preview, run `npm run dev` and open `http://127.0.0.1:1420`. It never accesses native MIDI, SDK or keyboard output.
 
 ```sh
 cargo test --workspace

@@ -17,8 +17,8 @@ export function StylePreviews({value,settings,onChange}:{value:string;settings:V
   const lumen=useMemo(()=>({hand_color_mode,hand_left_color,hand_right_color,direction}),[hand_color_mode,hand_left_color,hand_right_color,direction]);
   return <div className="style-previews" role="group" aria-label="Piano style previews">
     {Object.entries(window.PianoStyles.styles).map(([id,style])=><button key={id}
-      aria-label={`${style.name} style preview`} aria-pressed={value===id} onClick={()=>onChange(id)}>
-      <PianoPreview style={id} settings={id==="lumen"?lumen:undefined}/><span>{style.name}</span><small>{style.description}</small>
+      aria-label={`${style.name} style preview`} title={style.description} aria-pressed={value===id} onClick={()=>onChange(id)}>
+      <PianoPreview style={id} settings={id==="lumen"?lumen:undefined}/><span>{style.name}</span>
     </button>)}
   </div>;
 }

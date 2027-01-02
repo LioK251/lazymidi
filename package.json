@@ -1,13 +1,13 @@
 {
   "name": "lazymidi",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "type": "module",
   "license": "MIT",
   "scripts": {
-    "dev": "vite --host 127.0.0.1",
-    "build": "tsc --noEmit && vite build",
-    "test": "vitest run",
+    "dev": "node scripts/build-piano-motion.mjs && vite --host 127.0.0.1",
+    "build": "tsc --noEmit && node scripts/build-piano-motion.mjs && vite build",
+    "test": "node scripts/build-piano-motion.mjs && vitest run",
     "tauri": "tauri",
     "desktop": "tauri dev",
     "bundle": "npm run notices && tauri build",
@@ -19,6 +19,7 @@
     "@tonejs/midi": "2.0.28",
     "js-synthesizer": "1.8.5",
     "mediabunny": "1.66.4",
+    "midi-file": "1.2.4",
     "opensheetmusicdisplay": "1.9.3",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"

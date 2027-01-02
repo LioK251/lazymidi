@@ -1,27 +1,27 @@
 import {
-  AudioSample, AudioSampleSource, BufferTarget, CanvasSource,
+  AudioSample, AudioSampleSource, StreamTarget, VideoSample, VideoSampleSource,
   Output, Quality, Mp4OutputFormat, WebMOutputFormat, canEncodeAudio, canEncodeVideo,
 } from "mediabunny";
 
-const frameRate = 60;
-const estimatedVideoBitrate = 4_200_000;
 const audioBitrate = 160_000;
 const audioSampleRate = 48_000;
-const videoOptions = {
-  contentHint: "detail",
-  bitrateMode: "variable",
-  latencyMode: "quality",
-} as const;
-const videoQuality = {avc: new Quality({bitrate: 4_000_000}), vp9: new Quality({bitrate: 3_600_000}), vp8: new Quality({bitrate: 4_200_000})};
 const audioQuality = new Quality({bitrate: audioBitrate});
-const memoryBudget = 384 * 1024 ** 2;
-type OfflineCodec = keyof typeof videoQuality;
+const audioBudget = 384 * 1024 ** 2;
+type OfflineCodec = "avc" | "vp9" | "vp8";
+type Encoding = {fps: number; bitrate: number; hardware: HardwareAcceleration};
+const high: Encoding = {fps: 60, bitrate: 12_000_000, hardware: "no-preference"};
 
-export async function offlineVideoCodec(width: number, height: number, duration: number, sampleRate: number, format = "mp4"): Promise<OfflineCodec | null> {
-  const estimatedBytes = duration * (sampleRate * 8 + (estimatedVideoBitrate + audioBitrate) / 4);
-  if (!(duration > 0 && width > 0 && height > 0) || estimatedBytes > memoryBudget || width * height * 4 > 32 * 1024 ** 2) return null;
+function videoOptions({bitrate, hardware}: Encoding) {
+  return {contentHint: "detail", latencyMode: "quality", hardwareAcceleration: hardware,
+    quality: new Quality({bitrate, bitrateMode: "variable"})} as const;
+}
+
+export async function offlineVideoCodec(width: number, height: number, duration: number, sampleRate: number, format = "mp4", config = high): Promise<OfflineCodec | null> {
+  if (!(duration > 0 && sampleRate > 0 && duration * sampleRate * 8 <= audioBudget) ||
+      ![width, height].every(n => Number.isInteger(n) && n >= 2 && n <= 3840 && n % 2 === 0) || width * height > 3840 * 2160 ||
+      !(config.fps >= 1 && config.fps <= 120 && config.bitrate >= 1e6 && config.bitrate <= 150e6)) return null;
   const audio = {numberOfChannels: 2, sampleRate: audioSampleRate, quality: audioQuality};
-  const video = (codec: OfflineCodec) => canEncodeVideo(codec, {width, height, frameRate, ...videoOptions, quality: videoQuality[codec]});
+  const video = (codec: OfflineCodec) => canEncodeVideo(codec, {width, height, frameRate: config.fps, ...videoOptions(config)});
   if (format === "mp4" && await canEncodeAudio("aac", audio) && await video("avc")) return "avc";
   if (!await canEncodeAudio("opus", audio)) return null;
   for (const codec of ["vp9", "vp8"] as const) {
@@ -30,20 +30,23 @@ export async function offlineVideoCodec(width: number, height: number, duration:
   return null;
 }
 
-export async function renderOfflineVideo({canvas, codec, audio, duration, signal, draw, progress}: {
+export async function renderOfflineVideo({canvas, codec, audio, duration, signal, draw, progress, config = high}: {
   canvas: HTMLCanvasElement; codec: OfflineCodec; audio: AudioBuffer; duration: number; signal: AbortSignal;
-  draw: (time: number) => void; progress: (percent: number) => void;
+  draw: (time: number) => void; progress: (percent: number) => void; config?: Encoding;
 }) {
-  // Mediabunny validates the canvas and sample types in this window's realm.
-  const capture = document.createElement("canvas");
-  capture.width = canvas.width;
-  capture.height = canvas.height;
-  const context = capture.getContext("2d", {alpha: false});
-  if (!context) throw new Error("Video canvas could not be created.");
-  const target = new BufferTarget();
+  const frameRate = config.fps;
   const mp4 = codec === "avc";
-  const output = new Output({format: mp4 ? new Mp4OutputFormat() : new WebMOutputFormat(), target});
-  const video = new CanvasSource(capture, {codec, ...videoOptions, quality: videoQuality[codec], keyFrameInterval: 6});
+  const type = mp4 ? "video/mp4" : "video/webm";
+  // The muxer seeks back to patch headers. Blob slices avoid holding the entire movie in a JS buffer.
+  let file = new Blob();
+  const target = new StreamTarget(new WritableStream({
+    write({data, position}) {
+      if (position > file.size) throw new Error("Video output is missing a segment.");
+      file = new Blob([file.slice(0, position), data, file.slice(position + data.byteLength)], {type});
+    },
+  }), {chunked: true, chunkSize: 4 * 1024 ** 2});
+  const output = new Output({format: mp4 ? new Mp4OutputFormat({fastStart: false}) : new WebMOutputFormat(), target});
+  const video = new VideoSampleSource({codec, ...videoOptions(config), keyFrameInterval: 3});
   const sound = new AudioSampleSource({codec: mp4 ? "aac" : "opus", quality: audioQuality, transform: {sampleRate: audioSampleRate}});
   output.addVideoTrack(video, {frameRate});
   output.addAudioTrack(sound);
@@ -55,16 +58,22 @@ export async function renderOfflineVideo({canvas, codec, audio, duration, signal
     await Promise.all([
       (async () => {
         const frames = Math.ceil(duration * frameRate);
-        let lastProgress = -1;
+        let lastProgress = -1, lastYield = performance.now();
         for (let index = 0; index < frames; index++) {
           signal.throwIfAborted();
           const time = index / frameRate;
           draw(time);
-          context.drawImage(canvas, 0, 0, capture.width, capture.height);
-          await video.add(time, Math.min(1 / frameRate, duration - time));
-          const percent = 5 * Math.floor(index / frames * 20);
+          // VideoFrame can read the child iframe's canvas directly. CanvasSource requires a same-realm copy.
+          const timestamp = Math.round(time * 1e6);
+          const sample = new VideoSample(new VideoFrame(canvas, {timestamp, alpha: "discard",
+            duration: Math.max(1, Math.round(Math.min((index + 1) / frameRate, duration) * 1e6) - timestamp)}));
+          try { await video.add(sample); } finally { sample.close(); }
+          const percent = Math.floor(index / frames * 100);
           if (percent !== lastProgress) { progress(percent); lastProgress = percent; }
-          if (index % 8 === 7) await new Promise(resolve => setTimeout(resolve, 0));
+          if (performance.now() - lastYield >= 100) {
+            await new Promise(resolve => setTimeout(resolve, 0));
+            lastYield = performance.now();
+          }
         }
         video.close();
       })(),
@@ -86,8 +95,8 @@ export async function renderOfflineVideo({canvas, codec, audio, duration, signal
     signal.throwIfAborted();
     await output.finalize();
     signal.throwIfAborted();
-    if (!target.buffer) throw new Error("No video was produced.");
-    return new Blob([target.buffer], {type: mp4 ? "video/mp4" : "video/webm"});
+    if (!file.size) throw new Error("No video was produced.");
+    return file;
   } finally {
     signal.removeEventListener("abort", abort);
     if (output.state !== "finalized") await output.cancel().catch(() => {});

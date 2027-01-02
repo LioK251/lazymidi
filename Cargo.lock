@@ -2138,7 +2138,7 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
 name = "lazymidi"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -2176,7 +2176,7 @@ dependencies = [
 
 [[package]]
 name = "lazymidi-core"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "core-graphics",
  "crossbeam-channel",
@@ -2194,7 +2194,7 @@ dependencies = [
 
 [[package]]
 name = "lazymidi-transkun"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "lazymidi-core",
  "libloading 0.8.9",
@@ -2918,6 +2918,10 @@ checksum = "e57fef6bc5981e38c2ce2d63bfa546861309f875b8a75f092d1d54ae2d64f266"
 dependencies = [
  "siphasher",
 ]
+
+[[package]]
+name = "piano-motion"
+version = "0.3.1"
 
 [[package]]
 name = "pin-project-lite"

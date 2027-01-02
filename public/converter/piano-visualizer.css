@@ -364,8 +364,8 @@
 .pv-hand-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
 .pv-hand-controls button { color: var(--tempo-modal-text, #cbd5e1); border: 1px solid #475569; border-radius: 7px; padding: 6px 9px; font-size: 12px; min-height: 32px; background: #172033; }
 .pv-hand-controls button[aria-pressed="true"] { color: var(--hand-color, #38bdf8); border-color: var(--hand-color, #38bdf8); background: color-mix(in srgb, var(--hand-color, #38bdf8) 12%, #172033); }
-#pv-toggle-left::before, #pv-toggle-right::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: currentColor; }
-.pv-hand-controls button[aria-pressed="false"] { opacity: .65; }
+#pv-toggle-left::before, #pv-toggle-right::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--hand-color, currentColor); }
+.pv-hand-controls :is(#pv-toggle-left, #pv-toggle-right)[aria-pressed="false"]:enabled { opacity: .65; }
 .pv-hand-controls button:disabled { opacity: .4; cursor: wait; }
 .pv-hand-controls button:focus-visible { outline: 2px solid var(--pv-accent); outline-offset: 2px; }
 .settings-hand-colors { display: flex; flex-wrap: wrap; gap: 24px; margin: 14px 0; }

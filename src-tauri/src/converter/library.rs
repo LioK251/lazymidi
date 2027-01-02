@@ -288,6 +288,7 @@ pub(super) fn valid_settings(mut value: Value) -> Result<Value> {
         "include_out_of_range",
         "show_bpm_changes_as_comments",
         "show_tempo_timing_marks",
+        "visualizer_performance_mode",
     ] {
         if obj.get(key).is_some_and(|v| !v.is_boolean()) {
             return Err(format!("Invalid {key}"));
@@ -307,6 +308,9 @@ pub(super) fn valid_settings(mut value: Value) -> Result<Value> {
     if let Some(v) = obj.get("visualizer_scenes") {
         for scene in v.as_object().ok_or("Invalid visualizer scenes")?.values() {
             let scene = scene.as_object().ok_or("Invalid visualizer scenes")?;
+            if scene.get("show_clothing").is_some_and(|v| !v.is_boolean()) {
+                return Err("Invalid show_clothing".into());
+            }
             if let Some(url) = scene.get("media_url").filter(|v| !v.is_null()) {
                 let url = url.as_str().ok_or("Invalid background URL")?;
                 if !url.is_empty()
@@ -1137,16 +1141,30 @@ mod tests {
         lib.update_settings(json!({"hand_left_color":"#12abcd","visualizer_particles":false}))
             .unwrap();
         lib.update_settings(json!({"quantize":80})).unwrap();
-        lib.update_settings(json!({"visualizer_scenes":{"classic":{"sheet":true}}}))
-            .unwrap();
+        lib.update_settings(json!({
+            "visualizer_scenes":{"classic":{"sheet":true,"show_clothing":false}},
+            "visualizer_performance_mode":true,
+        }))
+        .unwrap();
         lib.update_settings(json!({"visualizer_soundfont":"builtin"}))
             .unwrap();
         assert!(lib.update_settings(json!({"visualizer_speed":0})).is_err());
+        assert!(lib
+            .update_settings(json!({"visualizer_performance_mode":"false"}))
+            .is_err());
+        assert!(lib
+            .update_settings(json!({"visualizer_scenes":{"lumen":{"show_clothing":0}}}))
+            .is_err());
         drop(lib);
         let saved = open().settings().unwrap();
         assert_eq!(saved["hand_left_color"], "#12abcd");
         assert_eq!(saved["visualizer_particles"], false);
         assert_eq!(saved["visualizer_scenes"]["classic"]["sheet"], true);
+        assert_eq!(
+            saved["visualizer_scenes"]["classic"]["show_clothing"],
+            false
+        );
+        assert_eq!(saved["visualizer_performance_mode"], true);
         assert_eq!(saved["quantize"], 80);
         assert_eq!(saved["visualizer_soundfont"], "builtin");
         assert!(saved.get("visualizer_speed").is_none());

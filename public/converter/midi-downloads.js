@@ -12,9 +12,7 @@
     });
     return libraryPromise;
   }
-  function save(buffer, midi, hands, filename, split = true) {
-    const helpers = window.PianoEnhancements;
-    const data = split ? helpers.encodeMidi(helpers.splitHands(midi, hands)) : buffer;
+  function save(data, filename, split) {
     const url = URL.createObjectURL(new Blob([data], { type: 'audio/midi' }));
     const anchor = document.createElement('a');
     anchor.href = url;
@@ -33,18 +31,16 @@
     try {
       const settings = await loadSheetsSettings();
       const filename = decodeURIComponent(url.pathname.slice('/converted/'.length));
-      // Fetch the untouched source; manual corrections use the same content key
-      // as the visualizer, even if the file has since been renamed.
+      if (settings.download_hands !== false) {
+        // Use the native splitter so program changes, pedal and bends keep their original ticks.
+        const {midi_base64} = await window.pianoHands(filename, {split_midi:true});
+        if (!midi_base64) throw new Error('Could not split the MIDI.');
+        save(Uint8Array.from(atob(midi_base64), c => c.charCodeAt(0)), filename, true);
+        return;
+      }
       const response = await fetch('/api/midi/' + encodeURIComponent(filename));
       if (!response.ok) throw new Error('Could not download MIDI: ' + response.status);
-      const buffer = await response.arrayBuffer();
-      if (settings.download_hands === false) { save(buffer, null, null, filename, false); return; }
-      await ensureLibrary();
-      const midi = new Midi(buffer);
-      const helpers = window.PianoEnhancements;
-      const assignments = await window.pianoHands(filename);
-      const {hands} = helpers.matchHands(helpers.describeNotes(midi), assignments.notes);
-      save(buffer, midi, hands, filename);
+      save(await response.arrayBuffer(), filename, false);
     } catch (error) {
       if (typeof showAlert === 'function') showAlert(error.message, 'MIDI download failed');
       else window.alert(error.message);
@@ -52,5 +48,5 @@
       delete link.dataset.downloading; link.removeAttribute('aria-busy');
     }
   });
-  window.MidiDownloads = { ensureLibrary, save };
+  window.MidiDownloads = { ensureLibrary };
 })();
