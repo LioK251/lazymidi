@@ -2,6 +2,9 @@
 (function () {
   'use strict';
 
+  // Avoid millions of global lookups in the Lumen and Supernova texture loops.
+  const { Math } = globalThis;
+
   const classic = {
     name: 'Classic', description: 'Polished keys & colorful light',
     background: ['#131a2e', '#0a0e17', '#05070d'], accent: '#a855f7',

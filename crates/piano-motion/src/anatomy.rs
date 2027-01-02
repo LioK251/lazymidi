@@ -108,16 +108,15 @@ pub(super) fn write(hand: &Pose, side: f64, elbow: (f64, f64), out: &mut [f64]) 
     out[..HEADER].copy_from_slice(&[
         side, hand.x, hand.y, turn, hand.lift, hand.rest, wx, wy, arm, forearm,
     ]);
-    for (i, dst) in out[HEADER..].chunks_exact_mut(STRIDE).enumerate() {
+    let (fingers, _) = out[HEADER..].as_chunks_mut::<STRIDE>();
+    for (i, dst) in fingers.iter_mut().enumerate() {
         let tip = &hand.tips[i];
         dst[0] = tip.weight;
         dst[1] = f64::from(tip.pitch);
         let (joints, across) = bones(hand, i);
-        for (slot, Point(x, y, z)) in dst[2..]
-            .chunks_exact_mut(3)
-            .zip(joints.into_iter().chain([across]))
-        {
-            slot.copy_from_slice(&[f64::from(x), f64::from(y), f64::from(z)]);
+        let (points, _) = dst[2..].as_chunks_mut::<3>();
+        for (slot, Point(x, y, z)) in points.iter_mut().zip(joints.into_iter().chain([across])) {
+            *slot = [f64::from(x), f64::from(y), f64::from(z)];
         }
         dst[11] = tip.x;
         dst[12] = tip.y;
@@ -162,7 +161,7 @@ mod tests {
                 );
                 let mut out = [0.; HEADER + 5 * STRIDE];
                 write(&hand, side, (0., 11.), &mut out);
-                let joints: Vec<_> = out[HEADER..].chunks_exact(STRIDE).collect();
+                let joints = out[HEADER..].as_chunks::<STRIDE>().0;
                 for pair in joints[1..].windows(2) {
                     let gap = pair[1][2] - pair[0][2];
                     assert!(
@@ -175,7 +174,7 @@ mod tests {
                     (0.08..0.49).contains(&setback),
                     "frame {frame}, setback {setback}"
                 );
-                let thumb = joints[0];
+                let thumb = &joints[0];
                 assert!(
                     thumb[7] < joints[1][4] + 0.15,
                     "thumb rises above index at {frame}"
@@ -268,7 +267,7 @@ mod tests {
                 let index = &out[HEADER + STRIDE..];
                 let pinky = &out[HEADER + 4 * STRIDE..];
                 assert!((index[4] - pinky[4]).abs() < 0.52);
-                for f in out[HEADER..].chunks_exact(STRIDE) {
+                for f in out[HEADER..].as_chunks::<STRIDE>().0 {
                     let depth = out[2] + pose::size(0.) * (s * f[11] + c * f[12]);
                     assert!((0.8..5.).contains(&depth), "idle depth {depth}");
                     assert_eq!(f[0], 0.);
@@ -310,7 +309,9 @@ mod tests {
                 assert!((end - elbow.0).abs() < 1e-6, "missed by {}", end - elbow.0);
                 assert!((cuff - hand.turn).abs() <= 0.70);
                 let pressed = out[HEADER..]
-                    .chunks_exact(STRIDE)
+                    .as_chunks::<STRIDE>()
+                    .0
+                    .iter()
                     .find(|tip| tip[0] == 1.)
                     .unwrap();
                 assert_eq!(pressed[1], f64::from(pitch));

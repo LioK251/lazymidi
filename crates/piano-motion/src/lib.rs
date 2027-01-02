@@ -203,7 +203,8 @@ pub extern "C" fn sample(
         } else {
             [0.; 2]
         };
-        for (i, out) in song.frame[HEADER..].chunks_exact_mut(HAND_SIZE).enumerate() {
+        let (hands, _) = song.frame[HEADER..].as_chunks_mut::<HAND_SIZE>();
+        for (i, out) in hands.iter_mut().enumerate() {
             let events = &song.events[i];
             if !hands_on || events.is_empty() {
                 out[0] = 0.;
@@ -243,6 +244,7 @@ pub extern "C" fn sample(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::anatomy::STRIDE;
 
     fn frame(t: f64, stopped: bool, fps: f64) -> [f64; HEADER + 2 * HAND_SIZE] {
         sample(t, 16. / 9., true, true, stopped, 1. / fps);
@@ -270,10 +272,10 @@ mod tests {
         let playing = frame(0., false, 60.);
         for hand in [HEADER, HEADER + HAND_SIZE] {
             let fingers = hand + anatomy::HEADER..hand + HAND_SIZE;
-            let idle = ready[fingers.clone()].chunks_exact(anatomy::STRIDE);
-            let down = playing[fingers].chunks_exact(anatomy::STRIDE);
-            assert_eq!(down.clone().filter(|f| f[0] == 1.).count(), 3);
-            for (a, b) in idle.zip(down) {
+            let idle = ready[fingers.clone()].as_chunks::<STRIDE>().0;
+            let down = playing[fingers].as_chunks::<STRIDE>().0;
+            assert_eq!(down.iter().filter(|f| f[0] == 1.).count(), 3);
+            for (a, b) in idle.iter().zip(down) {
                 assert_eq!(a[0], 0.);
                 if b[0] == 1. {
                     assert!(a[13] > b[13] + 0.10);
@@ -299,8 +301,8 @@ mod tests {
         for t in [0., 0.32] {
             let pose = frame(t, false, 60.);
             let mut contacts = Vec::new();
-            for hand in pose[HEADER..].chunks_exact(HAND_SIZE) {
-                for tip in hand[anatomy::HEADER..].chunks_exact(anatomy::STRIDE) {
+            for hand in pose[HEADER..].as_chunks::<HAND_SIZE>().0 {
+                for tip in hand[anatomy::HEADER..].as_chunks::<STRIDE>().0 {
                     if tip[0] == 1. {
                         contacts.push((tip[1] as u8, hand[0] as i8));
                     }
@@ -313,7 +315,9 @@ mod tests {
 
     fn right_strikes(t: f64, fps: f64) -> Vec<u8> {
         frame(t, false, fps)[HEADER + HAND_SIZE + anatomy::HEADER..]
-            .chunks_exact(anatomy::STRIDE)
+            .as_chunks::<STRIDE>()
+            .0
+            .iter()
             .filter(|tip| tip[0] == 1.)
             .map(|tip| tip[1] as u8)
             .collect()
@@ -370,7 +374,9 @@ mod tests {
         assert!(quiet[right + 4] > loud[right + 4] + 0.05);
         for f in [quiet, loud] {
             assert!(f[right + anatomy::HEADER..]
-                .chunks_exact(anatomy::STRIDE)
+                .as_chunks::<STRIDE>()
+                .0
+                .iter()
                 .any(|tip| tip[0] == 1. && tip[1] == 84.));
         }
     }

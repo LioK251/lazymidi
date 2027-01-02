@@ -361,7 +361,8 @@ impl Skin {
 
     fn pose(&mut self) {
         let mut base = [Point::default(); 5];
-        for (i, finger) in self.input[HEADER..].chunks_exact(STRIDE).enumerate() {
+        let (fingers, _) = self.input[HEADER..].as_chunks::<STRIDE>();
+        for (i, finger) in fingers.iter().enumerate() {
             let points = std::array::from_fn(|i| {
                 let j = 2 + i * 3;
                 Point(finger[j] as f32, finger[j + 1] as f32, finger[j + 2] as f32)
@@ -504,7 +505,7 @@ mod tests {
     fn mesh_is_closed_with_finite_positions_and_consistent_winding() {
         let mut skin = Skin::new();
         let mut edges = BTreeMap::new();
-        for face in skin.triangles.chunks_exact(3) {
+        for face in skin.triangles.as_chunks::<3>().0 {
             for i in 0..3 {
                 let (a, b) = (face[i], face[(i + 1) % 3]);
                 assert_ne!(a, b);

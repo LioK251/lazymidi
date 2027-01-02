@@ -1150,10 +1150,12 @@ fn assign_parallel_octaves(
         let (mut low, mut high) = (127, 0);
         let mut distinct = 0u128;
         let (mut steps, mut leaps) = (0, 0);
-        let keys = &order[run[0].end - 2..run.last().unwrap().end];
-        let mut last = notes[keys[0]].pitch;
-        for pair in keys.chunks_exact(2) {
-            let pitch = notes[pair[0]].pitch;
+        let pairs = order[run[0].end - 2..run.last().unwrap().end]
+            .as_chunks::<2>()
+            .0;
+        let mut last = notes[pairs[0][0]].pitch;
+        for &[key, _] in pairs {
+            let pitch = notes[key].pitch;
             low = low.min(pitch);
             high = high.max(pitch);
             match pitch.abs_diff(last) {
@@ -1214,7 +1216,7 @@ fn assign_parallel_octaves(
             (None, None) if run.len() >= 8 => None,
             _ => continue,
         };
-        for pair in keys.chunks_exact(2) {
+        for pair in pairs {
             let side =
                 fill.or_else(|| alternating.then(|| usize::from(notes[pair[0]].pitch <= pivot)));
             for (i, &key) in pair.iter().enumerate() {
